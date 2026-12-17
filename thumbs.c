@@ -30,10 +30,10 @@
  * Window overlay showing jump hints for matching text in visible panes.
  *
  * Each covered pane is copied into a snapshot when the overlay is opened. The
- * visible text of the snapshot is matched against regular expressions, hints
- * are assigned and the result is drawn into a second screen which
- * screen-redraw.c draws instead of the pane. The overlay is closed when a key
- * picks a match, it is cancelled or the layout changes.
+ * visible text of the snapshot is matched against regular expressions and OSC
+ * 8 hyperlinks, hints are assigned and the result is drawn into a second
+ * screen which screen-redraw.c draws instead of the pane. The overlay is
+ * closed when a key picks a match, it is cancelled or the layout changes.
  */
 
 enum thumbs_position {
@@ -91,6 +91,12 @@ struct thumbs_cell_pos {
 	u_int	y;
 };
 
+struct thumbs_link {
+	size_t	 start;
+	size_t	 end;
+	char	*uri;
+};
+
 #define THUMBS_MAX_SPANS 9
 struct thumbs_span {
 	size_t	start;
@@ -105,6 +111,7 @@ struct thumbs_raw_match {
 	const char		*kind;
 	struct thumbs_span	 spans[THUMBS_MAX_SPANS];
 	u_int			 nspans;
+	char			*uri;
 };
 
 struct thumbs_match {
@@ -383,14 +390,37 @@ thumbs_append_byte(char **buf, struct thumbs_cell_pos **map, size_t *len,
 	(*buf)[*len] = '\0';
 }
 
+/* Finish the current OSC 8 link, if any. */
+static void
+thumbs_end_link(struct thumbs_link **links, u_int *nlinks, u_int *cap,
+    u_int *active_link, size_t start, size_t end, char **uri)
+{
+	if (*active_link == 0)
+		return;
+	if (end > start && *uri != NULL) {
+		if (*nlinks == *cap) {
+			*cap = (*cap == 0) ? 8 : *cap * 2;
+			*links = xreallocarray(*links, *cap, sizeof **links);
+		}
+		(*links)[*nlinks].start = start;
+		(*links)[*nlinks].end = end;
+		(*links)[*nlinks].uri = *uri;
+		(*nlinks)++;
+	} else
+		free(*uri);
+	*uri = NULL;
+	*active_link = 0;
+}
+
 /*
  * Get the visible text of a pane snapshot with a map from each byte to its
  * cell. Wrapped lines are joined and cells covered by floating panes are
- * skipped.
+ * skipped. OSC 8 hyperlinks are also collected if wanted.
  */
 static void
-thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
-    struct thumbs_cell_pos **out_map, size_t *out_len)
+thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, int want_links,
+    char **out_buf, struct thumbs_cell_pos **out_map, size_t *out_len,
+    struct thumbs_link **out_links, u_int *out_nlinks)
 {
 	struct screen		*src = wp->screen;
 	struct grid		*src_gd = src->grid;
@@ -398,12 +428,15 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 	const struct grid_line	*gl;
 	struct grid_cell	 gc;
 	struct visible_ranges	*vr;
-	char			*buf = NULL;
+	char			*buf = NULL, *active_uri = NULL;
 	u_char			*pos_mask = NULL;
 	struct thumbs_cell_pos	*map = NULL;
-	size_t			 len = 0, cap = 0;
+	struct thumbs_link	*links = NULL;
+	size_t			 len = 0, cap = 0, active_start = 0;
+	u_int			 nlinks = 0, links_cap = 0, active_link = 0;
 	u_int			 y, x, row_end, k, gutter = 0;
 	int			 wrapped, prev_vis;
+	const char		*uri;
 
 	/* Do not match line numbers or the position indicator in copy mode. */
 	if (src != &wp->base) {
@@ -433,7 +466,8 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 				if ((~gc.flags & GRID_FLAG_CLEARED) &&
 				    ((gc.flags & GRID_FLAG_PADDING) ||
 				    gc.data.size != 1 ||
-				    gc.data.data[0] != ' '))
+				    gc.data.data[0] != ' ' ||
+				    gc.link != 0))
 					break;
 				row_end--;
 			}
@@ -444,6 +478,9 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 			if (!window_position_is_visible(vr,
 			    (u_int)(wp->xoff + (int)x)) ||
 			    (y == 0 && pos_mask != NULL && pos_mask[x])) {
+				thumbs_end_link(&links, &nlinks, &links_cap,
+				    &active_link, active_start, len,
+				    &active_uri);
 				if (prev_vis && len > 0 &&
 				    buf[len - 1] != '\n') {
 					thumbs_append_byte(&buf, &map, &len,
@@ -458,6 +495,21 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 			if (gc.flags & GRID_FLAG_PADDING)
 				continue;
 
+			if (want_links && src->hyperlinks != NULL &&
+			    gc.link != active_link) {
+				thumbs_end_link(&links, &nlinks, &links_cap,
+				    &active_link, active_start, len,
+				    &active_uri);
+				if (gc.link != 0 &&
+				    hyperlinks_get(src->hyperlinks, gc.link,
+				    &uri, NULL, NULL) &&
+				    uri != NULL && *uri != '\0') {
+					active_link = gc.link;
+					active_start = len;
+					active_uri = xstrdup(uri);
+				}
+			}
+
 			if ((gc.flags & (GRID_FLAG_TAB|GRID_FLAG_CLEARED)) ||
 			    gc.data.size == 0) {
 				thumbs_append_byte(&buf, &map, &len, &cap, ' ',
@@ -471,15 +523,20 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 		}
 
 		if (!wrapped || y + 1 == tp->sy) {
+			thumbs_end_link(&links, &nlinks, &links_cap,
+			    &active_link, active_start, len, &active_uri);
 			thumbs_append_byte(&buf, &map, &len, &cap, '\n',
 			    row_end, y);
 		}
 	}
 
 	free(pos_mask);
+	free(active_uri);
 	*out_buf = buf;
 	*out_map = map;
 	*out_len = len;
+	*out_links = links;
+	*out_nlinks = nlinks;
 }
 
 static struct thumbs_raw_match *
@@ -606,7 +663,7 @@ thumbs_add_match(struct thumbs_data *data, u_int pane_idx, const char *buf,
 	u_int			 last_x = UINT_MAX, last_y = UINT_MAX, cx, cy;
 	size_t			 i;
 
-	if (rm->flags & THUMBS_URL) {
+	if ((rm->flags & THUMBS_URL) && rm->uri == NULL) {
 		end = start + thumbs_trim_url_len(buf + start, end - start);
 		if (end == start)
 			return;
@@ -648,27 +705,42 @@ thumbs_add_match(struct thumbs_data *data, u_int pane_idx, const char *buf,
 	m->start_x = cells[0].x;
 	m->start_y = cells[0].y;
 	m->first_row_width = first_w;
-	m->text = xstrndup(buf + start, end - start);
+	if (rm->uri != NULL)
+		m->text = xstrdup(rm->uri);
+	else
+		m->text = xstrndup(buf + start, end - start);
 	m->kind = xstrdup(rm->kind);
 }
 
 /* Find matches in a pane. */
 static void
 thumbs_scan_pane(struct thumbs_data *data, u_int pane_idx,
-    struct window_pane *wp, struct thumbs_pattern *patterns, u_int npatterns)
+    struct window_pane *wp, struct thumbs_pattern *patterns, u_int npatterns,
+    int want_links, u_int link_priority)
 {
 	struct thumbs_pane	*tp = &data->panes[pane_idx];
 	struct thumbs_cell_pos	*map;
+	struct thumbs_link	*links;
 	struct thumbs_raw_match	*raw = NULL, *rm;
 	char			*buf;
 	size_t			 len, last_end = 0;
-	u_int			 nraw = 0, raw_cap = 0, i, j;
+	u_int			 nlinks, nraw = 0, raw_cap = 0, i, j;
 
-	thumbs_get_text(tp, wp, &buf, &map, &len);
+	thumbs_get_text(tp, wp, want_links, &buf, &map, &len, &links,
+	    &nlinks);
 
 	for (i = 0; i < npatterns; i++)
 		thumbs_run_pattern(&patterns[i], buf, len, &raw, &nraw,
 		    &raw_cap);
+	for (i = 0; i < nlinks; i++) {
+		rm = thumbs_add_raw_match(&raw, &nraw, &raw_cap,
+		    links[i].start, links[i].end, link_priority, 0, "link");
+		rm->spans[0].start = links[i].start;
+		rm->spans[0].end = links[i].end;
+		rm->nspans = 1;
+		rm->uri = links[i].uri;
+	}
+	free(links);
 
 	/* Keep the earliest, longest and highest priority overlapping match. */
 	if (nraw > 1)
@@ -684,6 +756,8 @@ thumbs_scan_pane(struct thumbs_data *data, u_int pane_idx,
 		last_end = rm->end;
 	}
 
+	for (i = 0; i < nraw; i++)
+		free(raw[i].uri);
 	free(raw);
 	free(buf);
 	free(map);
@@ -1270,11 +1344,13 @@ thumbs_add_named_pattern(struct thumbs_pattern **patterns, u_int *npatterns,
 
 /*
  * Compile the patterns: custom patterns from the thumbs-patterns option and
- * -x first, then the built-in patterns.
+ * -x first, then the built-in patterns. OSC 8 links are given the priority
+ * between the two, which is returned in link_priority.
  */
 static int
 thumbs_get_patterns(struct options *oo, struct thumbs_options *opts,
-    struct thumbs_pattern **patterns, u_int *npatterns, char **cause)
+    struct thumbs_pattern **patterns, u_int *npatterns, u_int *link_priority,
+    char **cause)
 {
 	const struct thumbs_builtin	*tb;
 	struct options_entry		*o;
@@ -1303,6 +1379,7 @@ thumbs_get_patterns(struct options *oo, struct thumbs_options *opts,
 		    opts->extra_patterns[i], NULL, NULL, 0, n++, cause) != 0)
 			goto fail;
 	}
+	*link_priority = n++;
 
 	if (opts->no_default_patterns)
 		return (0);
@@ -1353,7 +1430,8 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	struct thumbs_pattern	*patterns;
 	const char		*alphabet;
 	char			 letters[128];
-	u_int			 nletters, npatterns, i;
+	u_int			 nletters, npatterns, link_priority, i;
+	int			 osc8;
 
 	if (w->thumbs != NULL) {
 		if (opts->cmd != NULL)
@@ -1370,6 +1448,8 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	data->w = w;
 	cmd_find_copy_state(&data->fs, fs);
 	data->target_id = active_wp->id;
+
+	osc8 = !opts->no_osc8 && !opts->no_default_patterns;
 
 	if (opts->position == NULL)
 		data->position = options_get_number(oo, "thumbs-position");
@@ -1397,7 +1477,8 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	style_apply(&data->alternate_gc, oo, "thumbs-alternate-style", ft);
 	format_free(ft);
 
-	if (thumbs_get_patterns(oo, opts, &patterns, &npatterns, cause) != 0)
+	if (thumbs_get_patterns(oo, opts, &patterns, &npatterns,
+	    &link_priority, cause) != 0)
 		goto fail;
 
 	/* Copy and scan each pane, the active pane first. */
@@ -1412,7 +1493,8 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	}
 	for (i = 0; i < data->npanes; i++) {
 		wp = window_pane_find_by_id(data->panes[i].pane_id);
-		thumbs_scan_pane(data, i, wp, patterns, npatterns);
+		thumbs_scan_pane(data, i, wp, patterns, npatterns, osc8,
+		    link_priority);
 	}
 	thumbs_free_patterns(patterns, npatterns);
 

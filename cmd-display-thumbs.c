@@ -37,8 +37,8 @@ const struct cmd_entry cmd_display_thumbs_entry = {
 	.description = "Display hints for matching text in visible panes.",
 	.alias = "thumbs",
 
-	.args = { "a:NpP:t:U:x:", 0, 1, cmd_display_thumbs_args_parse },
-	.usage = "[-Np] [-a alphabet] [-P position] " CMD_TARGET_PANE_USAGE
+	.args = { "a:NOpP:t:U:x:", 0, 1, cmd_display_thumbs_args_parse },
+	.usage = "[-NOp] [-a alphabet] [-P position] " CMD_TARGET_PANE_USAGE
 		 " [-U upcase-command] [-x regexp] [command]",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
@@ -67,6 +67,7 @@ cmd_display_thumbs_exec(struct cmd *self, struct cmdq_item *item)
 
 	memset(&opts, 0, sizeof opts);
 	opts.active_only = args_has(args, 'p');
+	opts.no_osc8 = args_has(args, 'O');
 	opts.no_default_patterns = args_has(args, 'N');
 
 	opts.alphabet = args_get(args, 'a');

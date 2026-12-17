@@ -3409,7 +3409,7 @@ If
 is given, the selected pane ID is printed.
 .Tg thumbs
 .It Xo Ic display\-thumbs
-.Op Fl Np
+.Op Fl NOp
 .Op Fl a Ar alphabet
 .Op Fl P Ar position
 .Op Fl t Ar target\-pane
@@ -3418,7 +3418,8 @@ is given, the selected pane ID is printed.
 .Op Ar command
 .Xc
 .D1 Pq alias: Ic thumbs
-Display hints over matching text in all visible panes of the window containing
+Display hints over matching text and OSC 8 hyperlinks in all visible panes of
+the window containing
 .Ar target\-pane
 (or only
 .Ar target\-pane
@@ -3455,6 +3456,8 @@ are ignored.
 .Pp
 Each match has a kind:
 .Ql url ,
+.Ql link
+(an OSC 8 hyperlink, whose target is used as the text),
 .Ql path ,
 .Ql hash ,
 .Ql uuid ,
@@ -3507,7 +3510,9 @@ formats are also available.
 .Fl a
 sets the hint alphabet,
 .Fl N
-disables the built-in patterns,
+disables the built-in patterns and OSC 8 hyperlinks,
+.Fl O
+disables OSC 8 hyperlinks,
 .Fl P
 sets whether hints are placed at the
 .Cm left
