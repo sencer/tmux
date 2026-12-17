@@ -3425,6 +3425,9 @@ If the hints are already displayed, they are removed.
 Text is matched with a set of built-in patterns for URLs, paths, hashes,
 UUIDs, IP addresses, colours, hexadecimal addresses and numbers; a match which
 starts or ends in the middle of a word is ignored.
+The built-in patterns also find Markdown links, the paths in
+.Xr git 1
+diff headers, and IPv6 addresses.
 In copy mode, line numbers and the position indicator are not matched and
 wrapped lines are joined only if line numbers are off.
 Hints are given to the matches in

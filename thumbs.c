@@ -39,6 +39,8 @@
 /* Pattern flags. */
 #define THUMBS_URL 0x1		/* trim trailing punctuation */
 #define THUMBS_HEX 0x2		/* must contain both a digit and a letter */
+#define THUMBS_CAPTURES 0x4	/* use capture groups rather than whole match */
+#define THUMBS_IPV6 0x8		/* must look like an IPv6 address */
 
 struct thumbs_builtin {
 	const char	*kind;
@@ -48,15 +50,24 @@ struct thumbs_builtin {
 	int		 flags;
 };
 static const struct thumbs_builtin thumbs_builtins[] = {
+	{ "url", "\\[[^]]*\\]\\(([^)]+)\\)", "](", NULL, THUMBS_CAPTURES },
 	{ "url", "(https?://|git@|git://|ssh://|ftp://|file:///)[^ <>\"'`]+",
 	  "://", "git@", THUMBS_URL },
+	{ "path", "diff --git a/([^ ]+) b/([^ ]+)", "diff --git a/", NULL,
+	  THUMBS_CAPTURES },
+	{ "path", "--- a/([^ ]+)", "--- a/", NULL, THUMBS_CAPTURES },
+	{ "path", "\\+\\+\\+ b/([^ ]+)", "+++ b/", NULL, THUMBS_CAPTURES },
+	{ "hash", "sha256:([0-9a-f]{64})", "sha256:", NULL, THUMBS_CAPTURES },
 	{ "path", "[A-Za-z0-9._@$~-]*(/[A-Za-z0-9._@$-]+)+", "/", NULL, 0 },
 	{ "colour", "#[0-9a-fA-F]{6}", "#", NULL, 0 },
 	{ "uuid",
 	  "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
 	  "-", NULL, 0 },
+	{ "hash", "Qm[0-9a-zA-Z]{44}", "Qm", NULL, 0 },
 	{ "hash", "[0-9a-f]{7,64}", NULL, NULL, THUMBS_HEX },
 	{ "ip", "[0-9]{1,3}(\\.[0-9]{1,3}){3}", ".", NULL, 0 },
+	{ "ip", "[0-9a-fA-F]*:[0-9a-fA-F:]*:[0-9a-fA-F]+(%[A-Za-z0-9_]+)?", ":",
+	  NULL, THUMBS_IPV6 },
 	{ "address", "0x[0-9a-fA-F]+", "0x", NULL, 0 },
 	{ "number", "[0-9]{4,}", NULL, NULL, 0 },
 };
@@ -75,12 +86,20 @@ struct thumbs_cell_pos {
 	u_int	y;
 };
 
+#define THUMBS_MAX_SPANS 9
+struct thumbs_span {
+	size_t	start;
+	size_t	end;
+};
+
 struct thumbs_raw_match {
 	size_t			 start;
 	size_t			 end;
 	u_int			 priority;
 	int			 flags;
 	const char		*kind;
+	struct thumbs_span	 spans[THUMBS_MAX_SPANS];
+	u_int			 nspans;
 };
 
 struct thumbs_match {
@@ -177,6 +196,30 @@ thumbs_check_hex(const char *s, size_t len)
 			letter = 1;
 	}
 	return (digit && letter);
+}
+
+/*
+ * Check an IPv6 address is not the end of a word (like std::max) or a time
+ * (like 12:34:56): it must contain :: or a hex letter or at least three colons.
+ */
+static int
+thumbs_check_ipv6(const char *buf, size_t start, size_t end)
+{
+	size_t	i;
+	u_int	colons = 0;
+	int	letter = 0;
+
+	if (start > 0 && thumbs_is_word(buf[start - 1]))
+		return (0);
+	for (i = start; i < end && buf[i] != '%'; i++) {
+		if (buf[i] == ':') {
+			if (i > start && buf[i - 1] == ':')
+				return (1);
+			colons++;
+		} else if (!isdigit((u_char)buf[i]))
+			letter = 1;
+	}
+	return (letter || colons >= 3);
 }
 
 /* Get the unique hint letters from an alphabet. Returns the count. */
@@ -458,17 +501,22 @@ thumbs_run_pattern_line(struct thumbs_pattern *p, const char *buf,
     size_t len, size_t line, size_t eol, struct thumbs_raw_match **raw,
     u_int *nraw, u_int *cap)
 {
-	regmatch_t	 pm;
-	size_t		 off = line, start, end;
-	int		 eflags;
+	struct thumbs_raw_match	*rm;
+	struct thumbs_span	*span;
+	regmatch_t		 pm[THUMBS_MAX_SPANS + 1];
+	size_t			 off = line, base, start, end, nmatch;
+	u_int			 g;
+	int			 eflags;
 
+	nmatch = (p->flags & THUMBS_CAPTURES) ? nitems(pm) : 1;
 	while (off < eol) {
 		/* Only allow ^ to match at the start of the line. */
 		eflags = (off == line) ? 0 : REG_NOTBOL;
-		if (regexec(&p->re, buf + off, 1, &pm, eflags) != 0)
+		if (regexec(&p->re, buf + off, nmatch, pm, eflags) != 0)
 			break;
-		start = off + pm.rm_so;
-		end = off + pm.rm_eo;
+		base = off;
+		start = base + pm[0].rm_so;
+		end = base + pm[0].rm_eo;
 		if (end == start) {
 			off = start + 1;
 			continue;
@@ -480,9 +528,27 @@ thumbs_run_pattern_line(struct thumbs_pattern *p, const char *buf,
 		if ((p->flags & THUMBS_HEX) &&
 		    !thumbs_check_hex(buf + start, end - start))
 			continue;
+		if ((p->flags & THUMBS_IPV6) &&
+		    !thumbs_check_ipv6(buf, start, end))
+			continue;
 
-		thumbs_add_raw_match(raw, nraw, cap, start, end, p->priority,
-		    p->flags, p->kind);
+		rm = thumbs_add_raw_match(raw, nraw, cap, start, end,
+		    p->priority, p->flags, p->kind);
+		if (p->flags & THUMBS_CAPTURES) {
+			for (g = 1; g < nitems(pm) && g <= p->re.re_nsub; g++) {
+				if (pm[g].rm_so == -1 ||
+				    pm[g].rm_eo <= pm[g].rm_so)
+					continue;
+				span = &rm->spans[rm->nspans++];
+				span->start = base + pm[g].rm_so;
+				span->end = base + pm[g].rm_eo;
+			}
+		}
+		if (rm->nspans == 0) {
+			rm->spans[0].start = start;
+			rm->spans[0].end = end;
+			rm->nspans = 1;
+		}
 	}
 }
 
@@ -580,7 +646,7 @@ thumbs_scan_pane(struct thumbs_data *data, u_int pane_idx,
 	struct thumbs_raw_match	*raw = NULL, *rm;
 	char			*buf;
 	size_t			 len, last_end = 0;
-	u_int			 nraw = 0, raw_cap = 0, i;
+	u_int			 nraw = 0, raw_cap = 0, i, j;
 
 	thumbs_get_text(tp, wp, &buf, &map, &len);
 
@@ -595,8 +661,10 @@ thumbs_scan_pane(struct thumbs_data *data, u_int pane_idx,
 		rm = &raw[i];
 		if (rm->start < last_end)
 			continue;
-		thumbs_add_match(data, pane_idx, buf, map, rm->start, rm->end,
-		    rm);
+		for (j = 0; j < rm->nspans; j++) {
+			thumbs_add_match(data, pane_idx, buf, map,
+			    rm->spans[j].start, rm->spans[j].end, rm);
+		}
 		last_end = rm->end;
 	}
 
