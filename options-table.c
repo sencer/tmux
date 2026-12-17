@@ -1956,6 +1956,51 @@ const struct options_table_entry options_table[] = {
 	  .text = "Whether typing should be sent to all panes simultaneously."
 	},
 
+	{ .name = "thumbs-alphabet",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "asdfqwerzxcvjklmiuopghtybn",
+	  .text = "Letters used for 'display-thumbs' hints."
+	},
+
+	{ .name = "thumbs-command",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .flags = OPTIONS_TABLE_IS_ARRAY,
+	  .default_str = "*=set-buffer -w -- \"%1%\"",
+	  .separator = "",
+	  .text = "Array of kinds=command entries run when a 'display-thumbs' "
+		  "match is chosen."
+	},
+
+	{ .name = "thumbs-dim-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "dim",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style applied to non-matched text in 'display-thumbs'."
+	},
+
+	{ .name = "thumbs-hint-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "fg=black,bg=yellow,bold",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style of jump-label hints in 'display-thumbs'."
+	},
+
+	{ .name = "thumbs-match-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "fg=default,bg=default,underscore,us=yellow",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style of matched text in 'display-thumbs'. Default fg/bg "
+		  "preserves original cell colours."
+	},
+
 	{ .name = "tiled-layout-min-columns",
 	  .type = OPTIONS_TABLE_NUMBER,
 	  .scope = OPTIONS_TABLE_WINDOW,
@@ -2158,6 +2203,7 @@ const struct options_table_entry options_table[] = {
 	OPTIONS_TABLE_AFTER_HOOK("copy-mode"),
 	OPTIONS_TABLE_AFTER_HOOK("display-message"),
 	OPTIONS_TABLE_AFTER_HOOK("display-panes"),
+	OPTIONS_TABLE_AFTER_HOOK("display-thumbs"),
 	OPTIONS_TABLE_AFTER_HOOK("kill-pane"),
 	OPTIONS_TABLE_AFTER_HOOK("list-buffers"),
 	OPTIONS_TABLE_AFTER_HOOK("list-clients"),

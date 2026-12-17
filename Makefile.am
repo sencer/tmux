@@ -111,6 +111,7 @@ dist_tmux_SOURCES = \
 	cmd-detach-client.c \
 	cmd-display-menu.c \
 	cmd-display-message.c \
+	cmd-display-thumbs.c \
 	cmd-find-window.c \
 	cmd-find.c \
 	cmd-if-shell.c \
@@ -215,6 +216,7 @@ dist_tmux_SOURCES = \
 	spawn.c \
 	status.c \
 	style.c \
+	thumbs.c \
 	tmux-protocol.h \
 	tmux.c \
 	tmux-image.h \

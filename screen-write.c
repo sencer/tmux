@@ -165,6 +165,8 @@ screen_write_set_client_cb(struct tty_ctx *ttyctx, struct client *c)
 		return (0);
 	if (wp->layout_cell == NULL)
 		return (0);
+	if (thumbs_pane_screen(wp->window->thumbs, wp) != NULL)
+		return (0);
 
 	if (wp->flags & (PANE_REDRAW|PANE_DROP))
 		return (-1);

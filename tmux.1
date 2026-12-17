@@ -3407,6 +3407,76 @@ is "select\-pane \-t \[aq]%%\[aq]".
 If
 .Fl P
 is given, the selected pane ID is printed.
+.Tg thumbs
+.It Xo Ic display\-thumbs
+.Op Fl p
+.Op Fl a Ar alphabet
+.Op Fl t Ar target\-pane
+.Op Ar command
+.Xc
+.D1 Pq alias: Ic thumbs
+Display hints over matching text in all visible panes of the window containing
+.Ar target\-pane
+(or only
+.Ar target\-pane
+with
+.Fl p ) .
+If the hints are already displayed, they are removed.
+Text is matched with a set of built-in patterns for URLs, paths, hashes,
+UUIDs, IP addresses, colours, hexadecimal addresses and numbers; a match which
+starts or ends in the middle of a word is ignored.
+Hints are given to the matches in
+.Ar target\-pane
+first and from the bottom of each pane up, and identical matches share a hint.
+.Pp
+Typing a hint chooses the match.
+Backspace removes the last character typed.
+Escape,
+.Ql C\-c ,
+.Ql C\-g
+or any printable key that is not part of a hint removes the hints; other keys
+are ignored.
+.Pp
+Each match has a kind:
+.Ql url ,
+.Ql path ,
+.Ql hash ,
+.Ql uuid ,
+.Ql ip ,
+.Ql address ,
+.Ql colour
+or
+.Ql number .
+Choosing a match runs the command for its kind from the
+.Ic thumbs\-command
+option;
+by default this copies the text to a paste buffer and the clipboard.
+If
+.Ar command
+is given, it is run instead.
+.Pp
+In the command,
+.Ql %1 ,
+.Ql %2 ,
+.Ql %3
+and
+.Ql %4
+are replaced by the text, the kind, the ID of the pane containing the match and
+the ID of
+.Ar target\-pane
+(use
+.Ql %1%
+and so on inside double quotes to escape them).
+The
+.Ql thumbs_match ,
+.Ql thumbs_kind ,
+.Ql thumbs_pane_id
+and
+.Ql thumbs_target_pane_id
+formats are also available.
+.Pp
+.Fl a
+sets the hint alphabet.
 .Tg findw
 .It Xo Ic find\-window
 .Op Fl iCNrTZ
@@ -6536,6 +6606,57 @@ section.
 .Pp
 .It Ic session\-status\-style Ar style
 Set status line style for a single session.
+For how to specify
+.Ar style ,
+see the
+.Sx STYLES
+section.
+.Pp
+.It Ic thumbs\-alphabet Ar letters
+Set the letters used for
+.Ic display\-thumbs
+hints; there must be at least two.
+.Pp
+.It Ic thumbs\-command[] Ar kinds Ns = Ns Ar command
+Array of commands to run when a
+.Ic display\-thumbs
+match is chosen.
+.Ar kinds
+is a comma-separated list of kinds or
+.Ql *
+for any other kind.
+The first entry with the kind of the match is used.
+The default copies the text to a paste buffer and the clipboard:
+.Bd -literal -offset indent
+*=set\-buffer \-w \-\- "%1%"
+.Ed
+.Pp
+.It Ic thumbs\-dim\-style Ar style
+Set the style of text that is not matched in
+.Ic display\-thumbs .
+For how to specify
+.Ar style ,
+see the
+.Sx STYLES
+section.
+.Pp
+.It Ic thumbs\-hint\-style Ar style
+Set the style of hints in
+.Ic display\-thumbs .
+For how to specify
+.Ar style ,
+see the
+.Sx STYLES
+section.
+.Pp
+.It Ic thumbs\-match\-style Ar style
+Set the style of matched text in
+.Ic display\-thumbs .
+Using
+.Cm fg=default
+or
+.Cm bg=default
+keeps the colours of the text.
 For how to specify
 .Ar style ,
 see the

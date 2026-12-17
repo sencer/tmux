@@ -1266,7 +1266,7 @@ server_client_update_pointer_mode(struct client *c)
 		return;
 	if (!(tty->flags & TTY_STARTED))
 		return;
-	if (w->menu != NULL || tty->mouse_drag_flag != 0)
+	if (w->menu != NULL || w->thumbs != NULL || tty->mouse_drag_flag != 0)
 		return;
 	if (tty->mouse_last_modifiers == -1)
 		return;
@@ -2096,6 +2096,20 @@ out:
 	return (CMD_RETURN_NORMAL);
 }
 
+/* Handle a key event for the active thumbs overlay, if any. */
+static int
+server_client_handle_thumbs_key(struct client *c, struct key_event *event)
+{
+	struct window	*w = c->session->curw->window;
+
+	if (w->thumbs == NULL)
+		return (0);
+
+	if (thumbs_key(c, w->thumbs, event) == 1)
+		thumbs_close(w);
+	return (1);
+}
+
 /* Handle a key event for the active window menu, if any. */
 static int
 server_client_handle_menu_key(struct client *c, struct key_event *event)
@@ -2189,6 +2203,10 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 	/* Close a dead pane waiting for a key. */
 	wp = s->curw->window->active;
 	if (server_client_handle_dead_key(wp, key))
+		return (0);
+
+	/* Thumbs overlay takes precedence over modal panes and menus. */
+	if (server_client_handle_thumbs_key(c, event))
 		return (0);
 
 	/* Pasted keys must not close a modal pane. */
@@ -2654,6 +2672,8 @@ server_client_reset_state(struct client *c)
 		s = c->status.active;
 	if (s != NULL)
 		mode = s->mode;
+	if (w->thumbs != NULL)
+		mode &= ~MODE_CURSOR;
 	log_debug("%s: client %s mode %s", __func__, c->name,
 	    screen_mode_to_string(mode));
 

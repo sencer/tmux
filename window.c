@@ -477,6 +477,7 @@ window_destroy(struct window *w)
 	free(w->old_layout);
 
 	menu_destroy(w);
+	thumbs_destroy(w);
 	window_destroy_panes(w);
 	redraw_free_damage(w);
 

@@ -79,6 +79,7 @@ struct screen_write_citem;
 struct screen_write_cline;
 struct screen_write_ctx;
 struct session;
+struct thumbs_data;
 struct tty_ctx;
 struct tty_code;
 struct tty_key;
@@ -1289,6 +1290,15 @@ struct menu {
 };
 typedef void (*menu_choice_cb)(struct menu *, u_int, key_code, void *);
 
+/* Thumbs overlay options. */
+struct thumbs_options {
+	int				  active_only;
+
+	const char			 *alphabet;
+
+	struct args_command_state	 *cmd;
+};
+
 /*
  * Window mode. Windows can be in several modes and this is used to call the
  * right function to handle input and output.
@@ -1606,6 +1616,8 @@ struct window {
 	struct menu_data	*menu;
 	u_int			 menu_last_px;
 	u_int			 menu_last_py;
+
+	struct thumbs_data	*thumbs;
 
 	u_int			 last_new_pane_x;
 	u_int			 last_new_pane_y;
@@ -4458,6 +4470,16 @@ u_int		 menu_y(struct menu_data *);
 void		 menu_get_cursor(struct menu_data *, u_int *, u_int *);
 void		 menu_resize(struct menu_data *, struct window *);
 int		 menu_key(struct client *, struct menu_data *, struct key_event *);
+
+/* thumbs.c */
+int		 thumbs_display(struct client *, struct cmd_find_state *,
+		     struct thumbs_options *, char **);
+void		 thumbs_close(struct window *);
+void		 thumbs_destroy(struct window *);
+void		 thumbs_check(struct window *);
+struct screen	*thumbs_pane_screen(struct thumbs_data *, struct window_pane *);
+int		 thumbs_key(struct client *, struct thumbs_data *,
+		     struct key_event *);
 
 /* style.c */
 int		 style_parse(struct style *,const struct grid_cell *,

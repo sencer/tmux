@@ -1178,6 +1178,9 @@ redraw_invalidate_scene(struct window *w)
 
 	w->redraw_scene_generation = ++next_generation;
 	w->flags |= WINDOW_UPDATEPOINTER;
+
+	/* The layout may have changed, so this may close display-thumbs. */
+	thumbs_check(w);
 }
 
 /* Free all pending damage for a window. */
@@ -1406,10 +1409,13 @@ redraw_draw_pane_span(struct redraw_draw_ctx *dctx,
 	struct client		*c = scene->c;
 	struct tty		*tty = &c->tty;
 	struct window_pane	*wp = span->data.p.wp;
-	struct screen		*s = wp->screen;
+	struct screen		*s = wp->screen, *ts;
 	struct grid_cell	 defaults;
 	struct tty_style_ctx	 style_ctx;
 	u_int			 px, py;
+
+	if ((ts = thumbs_pane_screen(scene->w->thumbs, wp)) != NULL)
+		s = ts;
 
 	tty_default_colours(&defaults, wp, &style_ctx.dim);
 	style_ctx.defaults = &defaults;
@@ -1714,7 +1720,8 @@ redraw_draw_span(struct redraw_draw_ctx *dctx, struct redraw_span *span,
 		if (phase == REDRAW_TEXT)
 			redraw_draw_pane_span(dctx, span, x, y, width);
 #ifdef ENABLE_IMAGES
-		else {
+		else if (thumbs_pane_screen(dctx->scene->w->thumbs,
+		    data->p.wp) == NULL) {
 			image_draw_line(&dctx->scene->c->tty, data->p.wp->screen,
 			    data->p.px, data->p.py, width, x, y);
 		}
