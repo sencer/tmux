@@ -1212,26 +1212,85 @@ thumbs_free_patterns(struct thumbs_pattern *patterns, u_int npatterns)
 	free(patterns);
 }
 
-/* Compile the built-in patterns. */
+/* Add a name=regex pattern from the thumbs-patterns option. */
 static int
-thumbs_get_patterns(struct thumbs_pattern **patterns, u_int *npatterns,
-    char **cause)
+thumbs_add_named_pattern(struct thumbs_pattern **patterns, u_int *npatterns,
+    const char *s, u_int priority, char **cause)
 {
-	const struct thumbs_builtin	*tb;
-	u_int				 i;
+	const char	*eq;
+	char		*kind;
+	size_t		 i;
+	int		 retval;
 
-	*patterns = xcalloc(nitems(thumbs_builtins), sizeof **patterns);
-	*npatterns = 0;
-	for (i = 0; i < nitems(thumbs_builtins); i++) {
-		tb = &thumbs_builtins[i];
-		if (thumbs_add_pattern(patterns, npatterns, tb->kind,
-		    tb->pattern, tb->need1, tb->need2, tb->flags, i,
-		    cause) != 0) {
-			thumbs_free_patterns(*patterns, *npatterns);
+	eq = strchr(s, '=');
+	if (eq == NULL || eq == s) {
+		xasprintf(cause, "bad pattern (need name=regexp): %s", s);
+		return (-1);
+	}
+	for (i = 0; s + i != eq; i++) {
+		if (!isalnum((u_char)s[i]) && s[i] != '_' && s[i] != '-') {
+			xasprintf(cause, "bad pattern name: %.*s",
+			    (int)(eq - s), s);
 			return (-1);
 		}
 	}
+	kind = xstrndup(s, eq - s);
+	retval = thumbs_add_pattern(patterns, npatterns, kind, eq + 1, NULL,
+	    NULL, 0, priority, cause);
+	free(kind);
+	return (retval);
+}
+
+/*
+ * Compile the patterns: custom patterns from the thumbs-patterns option and
+ * -x first, then the built-in patterns.
+ */
+static int
+thumbs_get_patterns(struct options *oo, struct thumbs_options *opts,
+    struct thumbs_pattern **patterns, u_int *npatterns, char **cause)
+{
+	const struct thumbs_builtin	*tb;
+	struct options_entry		*o;
+	struct options_array_item	*a;
+	const char			*s;
+	u_int				 i, n = 0;
+
+	o = options_get(oo, "thumbs-patterns");
+	for (a = options_array_first(o); a != NULL; a = options_array_next(a))
+		n++;
+	*patterns = xcalloc(n + opts->nextra_patterns + nitems(thumbs_builtins),
+	    sizeof **patterns);
+	*npatterns = 0;
+
+	n = 0;
+	for (a = options_array_first(o); a != NULL; a = options_array_next(a)) {
+		s = options_array_item_value(a)->string;
+		if (*s == '\0')
+			continue;
+		if (thumbs_add_named_pattern(patterns, npatterns, s, n++,
+		    cause) != 0)
+			goto fail;
+	}
+	for (i = 0; i < opts->nextra_patterns; i++) {
+		if (thumbs_add_pattern(patterns, npatterns, "custom",
+		    opts->extra_patterns[i], NULL, NULL, 0, n++, cause) != 0)
+			goto fail;
+	}
+
+	if (opts->no_default_patterns)
+		return (0);
+	for (i = 0; i < nitems(thumbs_builtins); i++) {
+		tb = &thumbs_builtins[i];
+		if (thumbs_add_pattern(patterns, npatterns, tb->kind,
+		    tb->pattern, tb->need1, tb->need2, tb->flags, n++,
+		    cause) != 0)
+			goto fail;
+	}
 	return (0);
+
+fail:
+	thumbs_free_patterns(*patterns, *npatterns);
+	return (-1);
 }
 
 static void
@@ -1299,7 +1358,7 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	style_apply(&data->dim_gc, oo, "thumbs-dim-style", ft);
 	format_free(ft);
 
-	if (thumbs_get_patterns(&patterns, &npatterns, cause) != 0)
+	if (thumbs_get_patterns(oo, opts, &patterns, &npatterns, cause) != 0)
 		goto fail;
 
 	/* Copy and scan each pane, the active pane first. */

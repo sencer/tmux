@@ -37,9 +37,9 @@ const struct cmd_entry cmd_display_thumbs_entry = {
 	.description = "Display hints for matching text in visible panes.",
 	.alias = "thumbs",
 
-	.args = { "a:pt:U:", 0, 1, cmd_display_thumbs_args_parse },
-	.usage = "[-p] [-a alphabet] " CMD_TARGET_PANE_USAGE " "
-		 "[-U upcase-command] [command]",
+	.args = { "a:Npt:U:x:", 0, 1, cmd_display_thumbs_args_parse },
+	.usage = "[-Np] [-a alphabet] " CMD_TARGET_PANE_USAGE " "
+		 "[-U upcase-command] [-x regexp] [command]",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -61,13 +61,22 @@ cmd_display_thumbs_exec(struct cmd *self, struct cmdq_item *item)
 	struct client		*c = cmdq_get_client(item);
 	struct cmd_find_state	*target = cmdq_get_target(item);
 	struct thumbs_options	 opts;
+	struct args_value	*av;
 	char			*cause = NULL;
 	int			 retval;
 
 	memset(&opts, 0, sizeof opts);
 	opts.active_only = args_has(args, 'p');
+	opts.no_default_patterns = args_has(args, 'N');
 
 	opts.alphabet = args_get(args, 'a');
+
+	for (av = args_first_value(args, 'x'); av != NULL;
+	    av = args_next_value(av)) {
+		opts.extra_patterns = xreallocarray(opts.extra_patterns,
+		    opts.nextra_patterns + 1, sizeof *opts.extra_patterns);
+		opts.extra_patterns[opts.nextra_patterns++] = av->string;
+	}
 
 	if (args_count(args) != 0) {
 		opts.cmd = args_make_commands_prepare(self, item, 0, NULL, 0,
@@ -85,6 +94,7 @@ cmd_display_thumbs_exec(struct cmd *self, struct cmdq_item *item)
 	}
 
 	retval = thumbs_display(c, target, &opts, &cause);
+	free(opts.extra_patterns);
 	if (retval != 0) {
 		cmdq_error(item, "%s", cause);
 		free(cause);

@@ -3409,10 +3409,11 @@ If
 is given, the selected pane ID is printed.
 .Tg thumbs
 .It Xo Ic display\-thumbs
-.Op Fl p
+.Op Fl Np
 .Op Fl a Ar alphabet
 .Op Fl t Ar target\-pane
 .Op Fl U Ar upcase\-command
+.Op Fl x Ar regexp
 .Op Ar command
 .Xc
 .D1 Pq alias: Ic thumbs
@@ -3423,9 +3424,16 @@ Display hints over matching text in all visible panes of the window containing
 with
 .Fl p ) .
 If the hints are already displayed, they are removed.
-Text is matched with a set of built-in patterns for URLs, paths, hashes,
-UUIDs, IP addresses, colours, hexadecimal addresses and numbers; a match which
-starts or ends in the middle of a word is ignored.
+Text is matched with the patterns in the
+.Ic thumbs\-patterns
+option, any
+.Fl x
+patterns and a set of built-in patterns for URLs, paths, hashes, UUIDs, IP
+addresses, colours, hexadecimal addresses and numbers.
+Patterns are
+.Xr re_format 7
+extended regular expressions; a match which starts or ends in the middle of a
+word is ignored.
 The built-in patterns also find Markdown links, the paths in
 .Xr git 1
 diff headers, and IPv6 addresses.
@@ -3451,9 +3459,14 @@ Each match has a kind:
 .Ql uuid ,
 .Ql ip ,
 .Ql address ,
-.Ql colour
-or
-.Ql number .
+.Ql colour ,
+.Ql number ,
+the name of a
+.Ic thumbs\-patterns
+entry, or
+.Ql custom
+for
+.Fl x .
 Choosing a match runs the command for its kind from the
 .Ic thumbs\-command
 option
@@ -3491,7 +3504,11 @@ and
 formats are also available.
 .Pp
 .Fl a
-sets the hint alphabet.
+sets the hint alphabet,
+.Fl N
+disables the built-in patterns, and
+.Fl x
+adds a pattern (it may be given more than once).
 .Tg findw
 .It Xo Ic find\-window
 .Op Fl iCNrTZ
@@ -6677,6 +6694,16 @@ For how to specify
 see the
 .Sx STYLES
 section.
+.Pp
+.It Ic thumbs\-patterns[] Ar name Ns = Ns Ar regexp
+Array of extended regular expressions matched by
+.Ic display\-thumbs .
+When two matches cover the same text, custom patterns win over the built-in
+patterns.
+.Ar name
+is the kind of the match, which may be the same as another entry or a built-in
+kind.
+The whole match is used.
 .Pp
 .It Ic thumbs\-upcase\-command[] Ar kinds Ns = Ns Ar command
 Like

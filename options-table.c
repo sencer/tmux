@@ -2001,6 +2001,16 @@ const struct options_table_entry options_table[] = {
 		  "preserves original cell colours."
 	},
 
+	{ .name = "thumbs-patterns",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .flags = OPTIONS_TABLE_IS_ARRAY,
+	  .default_str = "",
+	  .separator = "",
+	  .text = "Array of custom regular expression patterns for "
+		  "'display-thumbs'."
+	},
+
 	{ .name = "thumbs-upcase-command",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,
