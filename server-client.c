@@ -2096,6 +2096,45 @@ out:
 	return (CMD_RETURN_NORMAL);
 }
 
+/* Translate client mouse coordinates into window coordinates. */
+static void
+server_client_translate_window_mouse(struct client *c,
+    struct key_event *new_event, const struct key_event *event)
+{
+	struct mouse_event	*m;
+	u_int			 ox, oy, sx, sy;
+
+	memcpy(new_event, event, sizeof *new_event);
+	if (!KEYC_IS_MOUSE(event->key))
+		return;
+
+	m = &new_event->m;
+	m->statusat = status_at_line(c);
+	m->statuslines = status_line_size(c);
+	m->sideat = status_side_at_column(c);
+	m->sidewidth = status_side_size(c);
+
+	tty_window_offset(&c->tty, &ox, &oy, &sx, &sy);
+	if (m->sideat == 0 && m->x < m->sidewidth)
+		m->x = m->y = UINT_MAX;
+	else if (m->sideat > 0 && m->x >= (u_int)m->sideat)
+		m->x = m->y = UINT_MAX;
+	else {
+		if (m->sideat == 0)
+			m->x -= m->sidewidth;
+		m->x += ox;
+		if (m->statusat == 0) {
+			if (m->y < m->statuslines)
+				m->x = m->y = UINT_MAX;
+			else
+				m->y = m->y - m->statuslines + oy;
+		} else if (m->statusat > 0 && m->y >= (u_int)m->statusat)
+			m->x = m->y = UINT_MAX;
+		else
+			m->y += oy;
+	}
+}
+
 /* Handle a key event for the active thumbs overlay, if any. */
 static int
 server_client_handle_thumbs_key(struct client *c, struct key_event *event)
@@ -2116,42 +2155,11 @@ server_client_handle_menu_key(struct client *c, struct key_event *event)
 {
 	struct window		*w = c->session->curw->window;
 	struct key_event	 new_event;
-	struct mouse_event	*m;
-	u_int			 ox, oy, sx, sy;
 
 	if (w->menu == NULL)
 		return (0);
 
-	memcpy(&new_event, event, sizeof new_event);
-	if (KEYC_IS_MOUSE(event->key)) {
-		m = &new_event.m;
-		m->statusat = status_at_line(c);
-		m->statuslines = status_line_size(c);
-		m->sideat = status_side_at_column(c);
-		m->sidewidth = status_side_size(c);
-
-		tty_window_offset(&c->tty, &ox, &oy, &sx, &sy);
-		if (m->sideat == 0 && m->x < m->sidewidth)
-			m->x = m->y = UINT_MAX;
-		else if (m->sideat > 0 && m->x >= (u_int)m->sideat)
-			m->x = m->y = UINT_MAX;
-		else {
-			if (m->sideat == 0)
-				m->x -= m->sidewidth;
-			m->x += ox;
-			if (m->statusat == 0) {
-				if (m->y < m->statuslines)
-					m->x = m->y = UINT_MAX;
-				else
-					m->y = m->y - m->statuslines + oy;
-			} else if (m->statusat > 0 &&
-			    m->y >= (u_int)m->statusat)
-				m->x = m->y = UINT_MAX;
-			else
-				m->y += oy;
-		}
-	}
-
+	server_client_translate_window_mouse(c, &new_event, event);
 	if (menu_key(c, w->menu, &new_event) == 1)
 		menu_close(w);
 	return (1);
