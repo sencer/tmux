@@ -36,6 +36,11 @@
  * picks a match, it is cancelled or the layout changes.
  */
 
+enum thumbs_position {
+	THUMBS_LEFT,
+	THUMBS_RIGHT
+};
+
 /* Pattern flags. */
 #define THUMBS_URL 0x1		/* trim trailing punctuation */
 #define THUMBS_HEX 0x2		/* must contain both a digit and a letter */
@@ -109,6 +114,7 @@ struct thumbs_match {
 	u_int			 ncells;
 	u_int			 start_x;
 	u_int			 start_y;
+	u_int			 first_row_width;
 	char			*text;
 	char			*kind;
 	char			*hint;
@@ -148,6 +154,8 @@ struct thumbs_data {
 
 	char			 typed[32];
 	size_t			 typed_len;
+
+	int			 position;
 
 	struct grid_cell	 hint_gc;
 	struct grid_cell	 match_gc;
@@ -592,7 +600,8 @@ thumbs_add_match(struct thumbs_data *data, u_int pane_idx, const char *buf,
 	struct thumbs_pane	*tp = &data->panes[pane_idx];
 	struct thumbs_match	*m;
 	struct thumbs_cell_pos	*cells = NULL;
-	u_int			 ncells = 0, cells_cap = 0;
+	struct grid_cell	 gc;
+	u_int			 ncells = 0, cells_cap = 0, first_w = 0;
 	u_int			 last_x = UINT_MAX, last_y = UINT_MAX, cx, cy;
 	size_t			 i;
 
@@ -617,6 +626,10 @@ thumbs_add_match(struct thumbs_data *data, u_int pane_idx, const char *buf,
 		cells[ncells].x = cx;
 		cells[ncells].y = cy;
 		ncells++;
+		if (cy == cells[0].y) {
+			grid_view_get_cell(tp->snap.grid, cx, cy, &gc);
+			first_w += (gc.data.width > 0 ? gc.data.width : 1);
+		}
 	}
 
 	if (data->nmatches == data->matches_size) {
@@ -633,6 +646,7 @@ thumbs_add_match(struct thumbs_data *data, u_int pane_idx, const char *buf,
 	m->ncells = ncells;
 	m->start_x = cells[0].x;
 	m->start_y = cells[0].y;
+	m->first_row_width = first_w;
 	m->text = xstrndup(buf + start, end - start);
 	m->kind = xstrdup(rm->kind);
 }
@@ -787,8 +801,8 @@ thumbs_draw_match(struct thumbs_pane *tp, struct thumbs_match *m,
 }
 
 /*
- * Draw a hint at the start of a match. A hint is moved right rather than
- * cover the previous hint on the same line, unless there is no room.
+ * Draw a hint at the start or end of a match. A hint is moved right rather
+ * than cover the previous hint on the same line, unless there is no room.
  */
 static void
 thumbs_draw_hint(struct thumbs_data *data, struct thumbs_pane *tp,
@@ -804,6 +818,8 @@ thumbs_draw_hint(struct thumbs_data *data, struct thumbs_pane *tp,
 	max_x = tp->sx - (u_int)len;
 
 	hx = m->start_x;
+	if (data->position == THUMBS_RIGHT && m->first_row_width > len)
+		hx += m->first_row_width - (u_int)len;
 	if (*last_row == (int)hy && hx < *last_end)
 		hx = *last_end;
 	if (hx > max_x)
@@ -1343,6 +1359,17 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	data->w = w;
 	cmd_find_copy_state(&data->fs, fs);
 	data->target_id = active_wp->id;
+
+	if (opts->position == NULL)
+		data->position = options_get_number(oo, "thumbs-position");
+	else if (strcmp(opts->position, "left") == 0)
+		data->position = THUMBS_LEFT;
+	else if (strcmp(opts->position, "right") == 0)
+		data->position = THUMBS_RIGHT;
+	else {
+		xasprintf(cause, "unknown position: %s", opts->position);
+		goto fail;
+	}
 
 	if ((alphabet = opts->alphabet) == NULL)
 		alphabet = options_get_string(oo, "thumbs-alphabet");

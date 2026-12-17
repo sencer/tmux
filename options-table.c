@@ -128,6 +128,9 @@ static const char *options_table_theme_list[] = {
 static const char *options_table_copy_mode_line_numbers_list[] = {
 	"off", "default", "absolute", "relative", "hybrid", NULL
 };
+static const char *options_table_thumbs_position_list[] = {
+	"left", "right", NULL
+};
 
 /* Status line format. */
 #define OPTIONS_TABLE_STATUS_FORMAT1 \
@@ -2008,6 +2011,15 @@ const struct options_table_entry options_table[] = {
 	  .default_str = "",
 	  .separator = "",
 	  .text = "Array of custom regular expression patterns for "
+		  "'display-thumbs'."
+	},
+
+	{ .name = "thumbs-position",
+	  .type = OPTIONS_TABLE_CHOICE,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .choices = options_table_thumbs_position_list,
+	  .default_num = 0,
+	  .text = "Placement of jump-label hints relative to matched text in "
 		  "'display-thumbs'."
 	},
 

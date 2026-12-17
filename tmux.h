@@ -1296,6 +1296,7 @@ struct thumbs_options {
 	int				  no_default_patterns;
 
 	const char			 *alphabet;
+	const char			 *position;
 
 	const char			**extra_patterns;
 	u_int				  nextra_patterns;

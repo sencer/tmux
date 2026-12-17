@@ -3411,6 +3411,7 @@ is given, the selected pane ID is printed.
 .It Xo Ic display\-thumbs
 .Op Fl Np
 .Op Fl a Ar alphabet
+.Op Fl P Ar position
 .Op Fl t Ar target\-pane
 .Op Fl U Ar upcase\-command
 .Op Fl x Ar regexp
@@ -3506,7 +3507,13 @@ formats are also available.
 .Fl a
 sets the hint alphabet,
 .Fl N
-disables the built-in patterns, and
+disables the built-in patterns,
+.Fl P
+sets whether hints are placed at the
+.Cm left
+or
+.Cm right
+of matches, and
 .Fl x
 adds a pattern (it may be given more than once).
 .Tg findw
@@ -6704,6 +6711,16 @@ patterns.
 is the kind of the match, which may be the same as another entry or a built-in
 kind.
 The whole match is used.
+.Pp
+.It Xo Ic thumbs\-position
+.Op Cm left | right
+.Xc
+Set whether
+.Ic display\-thumbs
+hints are placed at the left or right of matches.
+For a match that wraps across lines,
+.Cm right
+places the hint at the end of the first line.
 .Pp
 .It Ic thumbs\-upcase\-command[] Ar kinds Ns = Ns Ar command
 Like
