@@ -2139,12 +2139,14 @@ server_client_translate_window_mouse(struct client *c,
 static int
 server_client_handle_thumbs_key(struct client *c, struct key_event *event)
 {
-	struct window	*w = c->session->curw->window;
+	struct window		*w = c->session->curw->window;
+	struct key_event	 new_event;
 
 	if (w->thumbs == NULL)
 		return (0);
 
-	if (thumbs_key(c, w->thumbs, event) == 1)
+	server_client_translate_window_mouse(c, &new_event, event);
+	if (thumbs_key(c, w->thumbs, &new_event) == 1)
 		thumbs_close(w);
 	return (1);
 }

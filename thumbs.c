@@ -175,6 +175,7 @@ struct thumbs_data {
 	size_t			 typed_len;
 
 	int			 multi;
+	int			 mouse_down;
 	int			 position;
 
 	struct grid_cell	 hint_gc;
@@ -1342,6 +1343,44 @@ thumbs_run_multi(struct client *c, struct thumbs_data *data)
 	free(text);
 }
 
+/* Find the match under the mouse, ignoring cells covered by other panes. */
+static struct thumbs_match *
+thumbs_match_at(struct thumbs_data *data, u_int wx, u_int wy)
+{
+	struct thumbs_pane	*tp;
+	struct thumbs_match	*m;
+	struct window_pane	*wp;
+	struct visible_ranges	*vr;
+	u_int			 i, j, p, px, py;
+
+	for (p = 0; p < data->npanes; p++) {
+		tp = &data->panes[p];
+		if ((int)wx < tp->xoff || (int)wx >= tp->xoff + (int)tp->sx)
+			continue;
+		if ((int)wy < tp->yoff || (int)wy >= tp->yoff + (int)tp->sy)
+			continue;
+		wp = window_pane_find_by_id(tp->pane_id);
+		if (wp == NULL)
+			continue;
+		vr = window_visible_ranges(wp, wp->xoff, (int)wy, tp->sx, NULL);
+		if (!window_position_is_visible(vr, wx))
+			continue;
+
+		px = wx - tp->xoff;
+		py = wy - tp->yoff;
+		for (i = 0; i < data->nmatches; i++) {
+			m = &data->matches[i];
+			if (m->pane_idx != p)
+				continue;
+			for (j = 0; j < m->ncells; j++) {
+				if (m->cells[j].x == px && m->cells[j].y == py)
+					return (m);
+			}
+		}
+	}
+	return (NULL);
+}
+
 /* Choose a match; returns 1 if the overlay should be closed. */
 static int
 thumbs_choose(struct client *c, struct thumbs_data *data,
@@ -1360,6 +1399,7 @@ thumbs_choose(struct client *c, struct thumbs_data *data,
 int
 thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 {
+	struct mouse_event	*m = &event->m;
 	struct thumbs_match	*hit = NULL, *match;
 	key_code		 key = (event->key & ~KEYC_MASK_FLAGS);
 	key_code		 mods = (key & KEYC_MASK_MODIFIERS);
@@ -1371,8 +1411,25 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 	if (event->key & KEYC_PASTE)
 		return (0);
 
-	if (KEYC_IS_MOUSE(key))
-		return (0);
+	if (KEYC_IS_MOUSE(key)) {
+		if (MOUSE_WHEEL(m->b) || MOUSE_DRAG(m->b))
+			return (0);
+		if (!MOUSE_RELEASE(m->b)) {
+			if (MOUSE_BUTTONS(m->b) == MOUSE_BUTTON_1)
+				data->mouse_down = 1;
+			return (0);
+		}
+		if (!data->mouse_down)
+			return (0);
+		data->mouse_down = 0;
+		if (m->x == UINT_MAX || m->y == UINT_MAX)
+			return (0);
+		hit = thumbs_match_at(data, m->x, m->y);
+		if (hit == NULL)
+			return (0);
+		return (thumbs_choose(c, data, hit,
+		    (m->b & MOUSE_MASK_SHIFT) != 0));
+	}
 
 	switch (key) {
 	case '\033':
