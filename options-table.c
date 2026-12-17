@@ -2051,6 +2051,15 @@ const struct options_table_entry options_table[] = {
 		  "'display-thumbs'."
 	},
 
+	{ .name = "thumbs-select-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "fg=black,bg=cyan",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style of the keyboard-selected match in 'display-thumbs'."
+	},
+
 	{ .name = "thumbs-upcase-command",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,

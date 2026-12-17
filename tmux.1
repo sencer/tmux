@@ -3449,6 +3449,8 @@ first and from the bottom of each pane up, and identical matches share a hint.
 Typing a hint chooses the match; typing the last character of a hint in upper
 case chooses the upper case action.
 Backspace removes the last character typed.
+The current match is highlighted: Up, Left and Tab move it to the next match in
+hint order, Down, Right and BTab to the previous match, and Enter chooses it.
 Escape,
 .Ql C\-c ,
 .Ql C\-g
@@ -3457,9 +3459,9 @@ are ignored.
 .Pp
 Space or
 .Fl m
-starts multi-selection mode, where hints toggle matches and other keys are
-ignored; Escape clears a partly typed hint, or removes the hints if nothing has
-been typed.
+starts multi-selection mode, where hints toggle matches and other keys (except
+the selection keys) are ignored; Escape clears a partly typed hint, or removes
+the hints if nothing has been typed.
 Pressing Space again chooses the selected matches, with their text separated
 by spaces, or removes the hints if no matches are selected.
 .Pp
@@ -6770,6 +6772,15 @@ hints are placed at the left or right of matches.
 For a match that wraps across lines,
 .Cm right
 places the hint at the end of the first line.
+.Pp
+.It Ic thumbs\-select\-style Ar style
+Set the style of the current match in
+.Ic display\-thumbs .
+For how to specify
+.Ar style ,
+see the
+.Sx STYLES
+section.
 .Pp
 .It Ic thumbs\-upcase\-command[] Ar kinds Ns = Ns Ar command
 Like

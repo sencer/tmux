@@ -165,6 +165,7 @@ struct thumbs_data {
 	u_int			 matches_size;
 
 	u_int			*order;
+	u_int			 selected;
 
 	struct thumbs_chosen	*chosen;
 	u_int			 nchosen;
@@ -178,6 +179,7 @@ struct thumbs_data {
 
 	struct grid_cell	 hint_gc;
 	struct grid_cell	 match_gc;
+	struct grid_cell	 select_gc;
 	struct grid_cell	 multi_gc;
 	struct grid_cell	 dim_gc;
 	struct grid_cell	 alternate_gc;
@@ -941,6 +943,24 @@ thumbs_match_visible(struct thumbs_data *data, const struct thumbs_match *m)
 	return (strncmp(m->hint, data->typed, data->typed_len) == 0);
 }
 
+/* Move selection to the first match in hint order matching the typed prefix. */
+static void
+thumbs_select_visible(struct thumbs_data *data)
+{
+	u_int	i;
+
+	if (thumbs_match_visible(data,
+	    &data->matches[data->order[data->selected]]))
+		return;
+	for (i = 0; i < data->nmatches; i++) {
+		if (thumbs_match_visible(data,
+		    &data->matches[data->order[i]])) {
+			data->selected = i;
+			return;
+		}
+	}
+}
+
 static void
 thumbs_render_pane(struct thumbs_data *data, u_int pane_idx)
 {
@@ -977,6 +997,8 @@ thumbs_render_pane(struct thumbs_data *data, u_int pane_idx)
 		visible = thumbs_match_visible(data, m);
 		if (m->chosen)
 			style = &data->multi_gc;
+		else if (visible && i == data->order[data->selected])
+			style = &data->select_gc;
 		else if (visible)
 			style = &data->match_gc;
 		else
@@ -1362,6 +1384,30 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 	case 'c'|KEYC_CTRL:
 	case 'g'|KEYC_CTRL:
 		return (1);
+	case KEYC_UP:
+	case KEYC_LEFT:
+	case '\t':
+		for (i = data->selected + 1; i < data->nmatches; i++) {
+			if (thumbs_match_visible(data,
+			    &data->matches[data->order[i]])) {
+				data->selected = i;
+				break;
+			}
+		}
+		thumbs_render_all(data);
+		return (0);
+	case KEYC_DOWN:
+	case KEYC_RIGHT:
+	case KEYC_BTAB:
+		for (i = data->selected; i > 0; i--) {
+			if (thumbs_match_visible(data,
+			    &data->matches[data->order[i - 1]])) {
+				data->selected = i - 1;
+				break;
+			}
+		}
+		thumbs_render_all(data);
+		return (0);
 	case KEYC_BSPACE:
 	case 'h'|KEYC_CTRL:
 		if (data->typed_len > 0) {
@@ -1369,6 +1415,12 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 			thumbs_render_all(data);
 		}
 		return (0);
+	case '\r':
+	case '\n':
+		match = &data->matches[data->order[data->selected]];
+		if (!thumbs_match_visible(data, match))
+			return (0);
+		return (thumbs_choose(c, data, match, 0));
 	case ' ':
 		if (data->multi) {
 			thumbs_run_multi(c, data);
@@ -1411,6 +1463,7 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 		data->typed[--data->typed_len] = '\0';
 		return (0);
 	}
+	thumbs_select_visible(data);
 	thumbs_render_all(data);
 	return (0);
 }
@@ -1616,6 +1669,7 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	ft = format_create_defaults(NULL, c, fs->s, fs->wl, active_wp);
 	style_apply(&data->hint_gc, oo, "thumbs-hint-style", ft);
 	style_apply(&data->match_gc, oo, "thumbs-match-style", ft);
+	style_apply(&data->select_gc, oo, "thumbs-select-style", ft);
 	style_apply(&data->multi_gc, oo, "thumbs-multi-style", ft);
 	style_apply(&data->dim_gc, oo, "thumbs-dim-style", ft);
 	style_apply(&data->alternate_gc, oo, "thumbs-alternate-style", ft);
