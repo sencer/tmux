@@ -154,6 +154,7 @@ struct thumbs_data {
 	struct grid_cell	 dim_gc;
 
 	struct args_command_state *cmd;
+	struct args_command_state *upcase_cmd;
 };
 
 static int
@@ -906,6 +907,8 @@ thumbs_free_data(struct thumbs_data *data)
 
 	if (data->cmd != NULL)
 		args_make_commands_free(data->cmd);
+	if (data->upcase_cmd != NULL)
+		args_make_commands_free(data->upcase_cmd);
 	free(data);
 }
 
@@ -1041,13 +1044,14 @@ thumbs_find_action(struct options *oo, const char *name, const char *kind)
 /* Run the command for a choice. */
 static void
 thumbs_run(struct client *c, struct thumbs_data *data, const char *text,
-    const char *kind, u_int pane_id)
+    const char *kind, u_int pane_id, int upcase)
 {
 	struct options			*oo = data->w->options;
+	struct args_command_state	*state;
 	struct cmd_find_state		 fs;
 	struct cmdq_state		*qstate;
 	struct cmd_list			*cmdlist;
-	const char			*action;
+	const char			*action = NULL;
 	char				*cmd, *error = NULL;
 	char				 pane[32], target[32];
 	char				*argv[4];
@@ -1066,13 +1070,17 @@ thumbs_run(struct client *c, struct thumbs_data *data, const char *text,
 	qstate = cmdq_new_state(&fs, NULL, 0);
 	cmdq_add_format(qstate, "thumbs_match", "%s", text);
 	cmdq_add_format(qstate, "thumbs_kind", "%s", kind);
+	cmdq_add_format(qstate, "thumbs_upcase", "%d", upcase);
 	cmdq_add_format(qstate, "thumbs_pane_id", "%s", pane);
 	cmdq_add_format(qstate, "thumbs_target_pane_id", "%s", target);
 
-	/* A command given to display-thumbs overrides the option. */
-	if (data->cmd != NULL) {
-		cmdlist = args_make_commands(data->cmd, nitems(argv), argv,
-		    &error);
+	/* A command given to display-thumbs overrides the options. */
+	if (upcase && data->upcase_cmd != NULL)
+		state = data->upcase_cmd;
+	else
+		state = data->cmd;
+	if (state != NULL) {
+		cmdlist = args_make_commands(state, nitems(argv), argv, &error);
 		if (cmdlist != NULL) {
 			cmdq_append(c, cmdq_get_command(cmdlist, qstate));
 			cmd_list_free(cmdlist);
@@ -1080,7 +1088,10 @@ thumbs_run(struct client *c, struct thumbs_data *data, const char *text,
 		goto out;
 	}
 
-	action = thumbs_find_action(oo, "thumbs-command", kind);
+	if (upcase)
+		action = thumbs_find_action(oo, "thumbs-upcase-command", kind);
+	if (action == NULL || *action == '\0')
+		action = thumbs_find_action(oo, "thumbs-command", kind);
 	if (action == NULL || *action == '\0')
 		goto out;
 
@@ -1104,7 +1115,7 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 	struct thumbs_match	*hit = NULL, *match;
 	key_code		 key = (event->key & ~KEYC_MASK_FLAGS);
 	key_code		 mods = (key & KEYC_MASK_MODIFIERS);
-	char			 ch;
+	char			 ch, lower;
 	int			 prefix = 0;
 	u_int			 i;
 
@@ -1133,11 +1144,14 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 	if ((mods != 0 && mods != KEYC_SHIFT) ||
 	    (key & KEYC_MASK_KEY) < 0x21 || (key & KEYC_MASK_KEY) > 0x7e)
 		return (0);
-	ch = tolower((u_char)(key & KEYC_MASK_KEY));
+	ch = (char)(key & KEYC_MASK_KEY);
+	if (mods == KEYC_SHIFT)
+		ch = toupper((u_char)ch);
+	lower = tolower((u_char)ch);
 
 	if (data->typed_len + 1 >= sizeof data->typed)
 		return (0);
-	data->typed[data->typed_len++] = ch;
+	data->typed[data->typed_len++] = lower;
 	data->typed[data->typed_len] = '\0';
 
 	/* Identical matches share a hint, so use the first in hint order. */
@@ -1151,7 +1165,8 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 			prefix = 1;
 	}
 	if (hit != NULL) {
-		thumbs_run(c, data, hit->text, hit->kind, hit->pane_id);
+		thumbs_run(c, data, hit->text, hit->kind, hit->pane_id,
+		    ch != lower);
 		return (1);
 	}
 	if (!prefix)
@@ -1257,12 +1272,15 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	if (w->thumbs != NULL) {
 		if (opts->cmd != NULL)
 			args_make_commands_free(opts->cmd);
+		if (opts->upcase_cmd != NULL)
+			args_make_commands_free(opts->upcase_cmd);
 		thumbs_close(w);
 		return (0);
 	}
 
 	data = xcalloc(1, sizeof *data);
 	data->cmd = opts->cmd;
+	data->upcase_cmd = opts->upcase_cmd;
 	data->w = w;
 	cmd_find_copy_state(&data->fs, fs);
 	data->target_id = active_wp->id;

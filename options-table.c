@@ -2001,6 +2001,16 @@ const struct options_table_entry options_table[] = {
 		  "preserves original cell colours."
 	},
 
+	{ .name = "thumbs-upcase-command",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .flags = OPTIONS_TABLE_IS_ARRAY,
+	  .default_str = "*=send-keys -t \"%4%\" -l -- \"%1%\"",
+	  .separator = "",
+	  .text = "Array of kinds=command entries run when a 'display-thumbs' "
+		  "match is chosen with an upper case hint."
+	},
+
 	{ .name = "tiled-layout-min-columns",
 	  .type = OPTIONS_TABLE_NUMBER,
 	  .scope = OPTIONS_TABLE_WINDOW,

@@ -3412,6 +3412,7 @@ is given, the selected pane ID is printed.
 .Op Fl p
 .Op Fl a Ar alphabet
 .Op Fl t Ar target\-pane
+.Op Fl U Ar upcase\-command
 .Op Ar command
 .Xc
 .D1 Pq alias: Ic thumbs
@@ -3434,7 +3435,8 @@ Hints are given to the matches in
 .Ar target\-pane
 first and from the bottom of each pane up, and identical matches share a hint.
 .Pp
-Typing a hint chooses the match.
+Typing a hint chooses the match; typing the last character of a hint in upper
+case chooses the upper case action.
 Backspace removes the last character typed.
 Escape,
 .Ql C\-c ,
@@ -3454,10 +3456,17 @@ or
 .Ql number .
 Choosing a match runs the command for its kind from the
 .Ic thumbs\-command
-option;
-by default this copies the text to a paste buffer and the clipboard.
+option
+(or
+.Ic thumbs\-upcase\-command
+for the upper case action);
+by default these copy the text to a paste buffer and the clipboard, or type it
+into
+.Ar target\-pane .
 If
 .Ar command
+or
+.Fl U
 is given, it is run instead.
 .Pp
 In the command,
@@ -3475,6 +3484,7 @@ and so on inside double quotes to escape them).
 The
 .Ql thumbs_match ,
 .Ql thumbs_kind ,
+.Ql thumbs_upcase ,
 .Ql thumbs_pane_id
 and
 .Ql thumbs_target_pane_id
@@ -6667,6 +6677,18 @@ For how to specify
 see the
 .Sx STYLES
 section.
+.Pp
+.It Ic thumbs\-upcase\-command[] Ar kinds Ns = Ns Ar command
+Like
+.Ic thumbs\-command
+but used when a match is chosen with an upper case hint.
+If no entry matches,
+.Ic thumbs\-command
+is used.
+The default types the text into the target pane:
+.Bd -literal -offset indent
+*=send\-keys \-t "%4%" \-l \-\- "%1%"
+.Ed
 .Pp
 .It Ic tiled\-layout\-min\-columns Ar number
 Set the minimum number of columns that will be created in the

@@ -1297,6 +1297,7 @@ struct thumbs_options {
 	const char			 *alphabet;
 
 	struct args_command_state	 *cmd;
+	struct args_command_state	 *upcase_cmd;
 };
 
 /*

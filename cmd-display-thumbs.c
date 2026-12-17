@@ -37,8 +37,9 @@ const struct cmd_entry cmd_display_thumbs_entry = {
 	.description = "Display hints for matching text in visible panes.",
 	.alias = "thumbs",
 
-	.args = { "a:pt:", 0, 1, cmd_display_thumbs_args_parse },
-	.usage = "[-p] [-a alphabet] " CMD_TARGET_PANE_USAGE " [command]",
+	.args = { "a:pt:U:", 0, 1, cmd_display_thumbs_args_parse },
+	.usage = "[-p] [-a alphabet] " CMD_TARGET_PANE_USAGE " "
+		 "[-U upcase-command] [command]",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -71,6 +72,16 @@ cmd_display_thumbs_exec(struct cmd *self, struct cmdq_item *item)
 	if (args_count(args) != 0) {
 		opts.cmd = args_make_commands_prepare(self, item, 0, NULL, 0,
 		    0);
+	}
+
+	/*
+	 * args_make_commands_prepare uses the default command when the
+	 * argument index is past the last argument, so passing args_count
+	 * makes a command from the -U value.
+	 */
+	if (args_has(args, 'U')) {
+		opts.upcase_cmd = args_make_commands_prepare(self, item,
+		    args_count(args), args_get(args, 'U'), 0, 0);
 	}
 
 	retval = thumbs_display(c, target, &opts, &cause);
