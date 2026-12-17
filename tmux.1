@@ -3425,6 +3425,8 @@ If the hints are already displayed, they are removed.
 Text is matched with a set of built-in patterns for URLs, paths, hashes,
 UUIDs, IP addresses, colours, hexadecimal addresses and numbers; a match which
 starts or ends in the middle of a word is ignored.
+In copy mode, line numbers and the position indicator are not matched and
+wrapped lines are joined only if line numbers are off.
 Hints are given to the matches in
 .Ar target\-pane
 first and from the bottom of each pane up, and identical matches share a hint.

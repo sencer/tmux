@@ -5972,6 +5972,114 @@ window_copy_get_current_offset(struct window_pane *wp, u_int *offset,
 	return (1);
 }
 
+static struct window_copy_mode_data *
+window_copy_get_data(struct window_pane *wp)
+{
+	struct window_mode_entry	*wme = TAILQ_FIRST(&wp->modes);
+
+	if (wme == NULL || (wme->mode != &window_copy_mode &&
+	    wme->mode != &window_view_mode))
+		return (NULL);
+	return (wme->data);
+}
+
+static char *
+window_copy_expand_position(struct window_pane *wp,
+    struct window_copy_mode_data *data, struct format_tree *ft)
+{
+	struct screen		*s = &data->screen;
+	struct format_tree	*local_ft = NULL;
+	const char		*value;
+	char			*expanded;
+
+	if (s->rupper >= s->rlower || data->hide_position)
+		return (NULL);
+	value = options_get_string(wp->window->options,
+	    "copy-mode-position-format");
+	if (*value == '\0')
+		return (NULL);
+	if (ft == NULL)
+		ft = local_ft = format_create_defaults(NULL, NULL, NULL, NULL,
+		    wp);
+	expanded = format_expand(ft, value);
+	if (local_ft != NULL)
+		format_free(local_ft);
+	if (*expanded == '\0') {
+		free(expanded);
+		return (NULL);
+	}
+	return (expanded);
+}
+
+int
+window_copy_line_wrapped(struct window_pane *wp, u_int py)
+{
+	struct window_copy_mode_data	*data = window_copy_get_data(wp);
+	struct grid			*gd;
+	u_int				 y;
+
+	if (data == NULL || data->backing == NULL ||
+	    data->ox != 0 || data->line_width != 0)
+		return (0);
+	gd = data->backing->grid;
+	y = screen_hsize(data->backing) - data->oy + py;
+	if (y >= gd->hsize + gd->sy)
+		return (0);
+	return ((grid_peek_line(gd, y)->flags & GRID_LINE_WRAPPED) != 0);
+}
+
+u_int
+window_copy_get_line_number_width(struct window_pane *wp)
+{
+	struct window_copy_mode_data	*data = window_copy_get_data(wp);
+
+	if (data == NULL)
+		return (0);
+	return (data->line_width);
+}
+
+u_char *
+window_copy_get_position_mask(struct window_pane *wp)
+{
+	struct window_copy_mode_data	*data = window_copy_get_data(wp);
+	struct screen			 tmp;
+	struct screen_write_ctx		 ctx;
+	struct grid_cell		 gc;
+	char				*expanded;
+	u_char				*mask;
+	u_int				 sx, width, content_sx, x;
+
+	if (data == NULL)
+		return (NULL);
+	sx = screen_size_x(&data->screen);
+	width = data->line_width;
+	if (width >= sx)
+		return (NULL);
+	expanded = window_copy_expand_position(wp, data, NULL);
+	if (expanded == NULL)
+		return (NULL);
+
+	content_sx = sx - width;
+	screen_init(&tmp, content_sx, 1, 0);
+	memcpy(&gc, &grid_default_cell, sizeof gc);
+	gc.flags = GRID_FLAG_SELECTED;
+	for (x = 0; x < content_sx; x++)
+		grid_view_set_cell(tmp.grid, x, 0, &gc);
+	screen_write_start(&ctx, &tmp);
+	format_draw(&ctx, &grid_default_cell, content_sx, expanded, NULL, 0);
+	screen_write_stop(&ctx);
+	free(expanded);
+
+	mask = xcalloc(sx, 1);
+	for (x = 0; x < content_sx; x++) {
+		grid_view_get_cell(tmp.grid, x, 0, &gc);
+		if (~gc.flags & GRID_FLAG_SELECTED)
+			mask[width + x] = 1;
+	}
+	screen_free(&tmp);
+	return (mask);
+}
+
 static void
 window_copy_write_line(struct window_mode_entry *wme,
     struct screen_write_ctx *ctx, u_int py)
@@ -5986,7 +6094,6 @@ window_copy_write_line(struct window_mode_entry *wme,
 	u_int				 hsize = screen_hsize(data->backing);
 	u_int				 width = data->line_width;
 	u_int				 absolute, line_number, content_sx = sx - width;
-	const char			*value;
 	char				*expanded;
 	struct format_tree		*ft;
 	int				 current, mode;
@@ -6048,17 +6155,11 @@ window_copy_write_line(struct window_mode_entry *wme,
 	ctx->flags |= SCREEN_WRITE_INPUT;
 #endif
 
-	if (py == 0 && s->rupper < s->rlower && !data->hide_position) {
-		value = options_get_string(oo, "copy-mode-position-format");
-		if (*value != '\0') {
-			expanded = format_expand(ft, value);
-			if (*expanded != '\0') {
-				screen_write_cursormove(ctx, width, 0, 0);
-				format_draw(ctx, &gc, content_sx, expanded,
-				    NULL, 0);
-			}
-			free(expanded);
-		}
+	if (py == 0 &&
+	    (expanded = window_copy_expand_position(wp, data, ft)) != NULL) {
+		screen_write_cursormove(ctx, width, 0, 0);
+		format_draw(ctx, &gc, content_sx, expanded, NULL, 0);
+		free(expanded);
 	}
 
 	if (width == 0 && py == data->cy && data->cx >= sx) {

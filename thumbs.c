@@ -346,10 +346,17 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 	struct grid_cell	 gc;
 	struct visible_ranges	*vr;
 	char			*buf = NULL;
+	u_char			*pos_mask = NULL;
 	struct thumbs_cell_pos	*map = NULL;
 	size_t			 len = 0, cap = 0;
-	u_int			 y, x, row_end, k;
+	u_int			 y, x, row_end, k, gutter = 0;
 	int			 wrapped, prev_vis;
+
+	/* Do not match line numbers or the position indicator in copy mode. */
+	if (src != &wp->base) {
+		gutter = window_copy_get_line_number_width(wp);
+		pos_mask = window_copy_get_position_mask(wp);
+	}
 
 	for (y = 0; y < tp->sy; y++) {
 		vr = window_visible_ranges(wp, wp->xoff, wp->yoff + (int)y,
@@ -358,7 +365,7 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 			gl = grid_peek_line(src_gd, src_gd->hsize + y);
 			wrapped = (gl->flags & GRID_LINE_WRAPPED) != 0;
 		} else
-			wrapped = 0;
+			wrapped = window_copy_line_wrapped(wp, y);
 
 		if (wrapped)
 			row_end = tp->sx;
@@ -380,9 +387,10 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 		}
 
 		prev_vis = 1;
-		for (x = 0; x < row_end; x++) {
+		for (x = gutter; x < row_end; x++) {
 			if (!window_position_is_visible(vr,
-			    (u_int)(wp->xoff + (int)x))) {
+			    (u_int)(wp->xoff + (int)x)) ||
+			    (y == 0 && pos_mask != NULL && pos_mask[x])) {
 				if (prev_vis && len > 0 &&
 				    buf[len - 1] != '\n') {
 					thumbs_append_byte(&buf, &map, &len,
@@ -415,6 +423,7 @@ thumbs_get_text(struct thumbs_pane *tp, struct window_pane *wp, char **out_buf,
 		}
 	}
 
+	free(pos_mask);
 	*out_buf = buf;
 	*out_map = map;
 	*out_len = len;
