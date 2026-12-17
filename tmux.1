@@ -3409,8 +3409,9 @@ If
 is given, the selected pane ID is printed.
 .Tg thumbs
 .It Xo Ic display\-thumbs
-.Op Fl NOp
+.Op Fl mNOp
 .Op Fl a Ar alphabet
+.Op Fl M Ar multi\-command
 .Op Fl P Ar position
 .Op Fl t Ar target\-pane
 .Op Fl U Ar upcase\-command
@@ -3454,6 +3455,14 @@ Escape,
 or any printable key that is not part of a hint removes the hints; other keys
 are ignored.
 .Pp
+Space or
+.Fl m
+starts multi-selection mode, where hints toggle matches and other keys are
+ignored; Escape clears a partly typed hint, or removes the hints if nothing has
+been typed.
+Pressing Space again chooses the selected matches, with their text separated
+by spaces, or removes the hints if no matches are selected.
+.Pp
 Each match has a kind:
 .Ql url ,
 .Ql link
@@ -3476,14 +3485,18 @@ Choosing a match runs the command for its kind from the
 option
 (or
 .Ic thumbs\-upcase\-command
-for the upper case action);
+for the upper case action and
+.Ic thumbs\-multi\-command
+for multi-selection, if it has an entry for the
+kind);
 by default these copy the text to a paste buffer and the clipboard, or type it
 into
 .Ar target\-pane .
 If
-.Ar command
-or
+.Ar command ,
 .Fl U
+or
+.Fl M
 is given, it is run instead.
 .Pp
 In the command,
@@ -3502,6 +3515,7 @@ The
 .Ql thumbs_match ,
 .Ql thumbs_kind ,
 .Ql thumbs_upcase ,
+.Ql thumbs_multi ,
 .Ql thumbs_pane_id
 and
 .Ql thumbs_target_pane_id
@@ -6711,6 +6725,26 @@ Using
 or
 .Cm bg=default
 keeps the colours of the text.
+For how to specify
+.Ar style ,
+see the
+.Sx STYLES
+section.
+.Pp
+.It Ic thumbs\-multi\-command[] Ar kinds Ns = Ns Ar command
+Like
+.Ic thumbs\-command
+but used for the matches chosen in
+.Ic display\-thumbs
+multi-selection mode, with the kind set only if all the matches have
+the same kind.
+If no entry matches,
+.Ic thumbs\-command
+is used.
+.Pp
+.It Ic thumbs\-multi\-style Ar style
+Set the style of matches selected in multi-selection mode in
+.Ic display\-thumbs .
 For how to specify
 .Ar style ,
 see the

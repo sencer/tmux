@@ -125,6 +125,13 @@ struct thumbs_match {
 	char			*text;
 	char			*kind;
 	char			*hint;
+	int			 chosen;
+};
+
+struct thumbs_chosen {
+	char	*text;
+	char	*kind;
+	u_int	 pane_id;
 };
 
 struct thumbs_text {
@@ -159,18 +166,25 @@ struct thumbs_data {
 
 	u_int			*order;
 
+	struct thumbs_chosen	*chosen;
+	u_int			 nchosen;
+	u_int			 chosen_size;
+
 	char			 typed[32];
 	size_t			 typed_len;
 
+	int			 multi;
 	int			 position;
 
 	struct grid_cell	 hint_gc;
 	struct grid_cell	 match_gc;
+	struct grid_cell	 multi_gc;
 	struct grid_cell	 dim_gc;
 	struct grid_cell	 alternate_gc;
 
 	struct args_command_state *cmd;
 	struct args_command_state *upcase_cmd;
+	struct args_command_state *multi_cmd;
 };
 
 static int
@@ -932,6 +946,7 @@ thumbs_render_pane(struct thumbs_data *data, u_int pane_idx)
 {
 	struct thumbs_pane	*tp = &data->panes[pane_idx];
 	struct thumbs_match	*m;
+	const struct grid_cell	*style;
 	struct grid_cell	 gc;
 	u_int			 x, y, i, last_end = 0;
 	int			 last_row = -1, visible;
@@ -960,8 +975,13 @@ thumbs_render_pane(struct thumbs_data *data, u_int pane_idx)
 		if (m->pane_idx != pane_idx)
 			continue;
 		visible = thumbs_match_visible(data, m);
-		if (visible)
-			thumbs_draw_match(data, tp, m, &data->match_gc);
+		if (m->chosen)
+			style = &data->multi_gc;
+		else if (visible)
+			style = &data->match_gc;
+		else
+			continue;
+		thumbs_draw_match(data, tp, m, style);
 	}
 
 	for (i = 0; i < data->nmatches; i++) {
@@ -1006,10 +1026,18 @@ thumbs_free_data(struct thumbs_data *data)
 	free(data->matches);
 	free(data->order);
 
+	for (i = 0; i < data->nchosen; i++) {
+		free(data->chosen[i].text);
+		free(data->chosen[i].kind);
+	}
+	free(data->chosen);
+
 	if (data->cmd != NULL)
 		args_make_commands_free(data->cmd);
 	if (data->upcase_cmd != NULL)
 		args_make_commands_free(data->upcase_cmd);
+	if (data->multi_cmd != NULL)
+		args_make_commands_free(data->multi_cmd);
 	free(data);
 }
 
@@ -1096,6 +1124,53 @@ thumbs_pane_screen(struct thumbs_data *data, struct window_pane *wp)
 	return (NULL);
 }
 
+/* Clear a partly typed hint. */
+static void
+thumbs_clear_typed(struct thumbs_data *data)
+{
+	data->typed_len = 0;
+	data->typed[0] = '\0';
+	thumbs_render_all(data);
+}
+
+/* Add or remove a match from the multi-selection. */
+static void
+thumbs_toggle(struct thumbs_data *data, struct thumbs_match *m)
+{
+	struct thumbs_chosen	*tc;
+	u_int			 i;
+	int			 chosen;
+
+	for (i = 0; i < data->nchosen; i++) {
+		if (strcmp(data->chosen[i].text, m->text) == 0)
+			break;
+	}
+	if (i != data->nchosen) {
+		free(data->chosen[i].text);
+		free(data->chosen[i].kind);
+		memmove(&data->chosen[i], &data->chosen[i + 1],
+		    (data->nchosen - i - 1) * sizeof *data->chosen);
+		data->nchosen--;
+		chosen = 0;
+	} else {
+		if (data->nchosen == data->chosen_size) {
+			data->chosen_size = data->chosen_size == 0 ? 8 :
+			    data->chosen_size * 2;
+			data->chosen = xreallocarray(data->chosen,
+			    data->chosen_size, sizeof *data->chosen);
+		}
+		tc = &data->chosen[data->nchosen++];
+		tc->text = xstrdup(m->text);
+		tc->kind = xstrdup(m->kind);
+		tc->pane_id = m->pane_id;
+		chosen = 1;
+	}
+	for (i = 0; i < data->nmatches; i++) {
+		if (strcmp(data->matches[i].text, m->text) == 0)
+			data->matches[i].chosen = chosen;
+	}
+}
+
 /* Check if a comma-separated list of kinds contains a kind. */
 static int
 thumbs_kind_in_list(const char *list, size_t len, const char *kind)
@@ -1145,7 +1220,7 @@ thumbs_find_action(struct options *oo, const char *name, const char *kind)
 /* Run the command for a choice. */
 static void
 thumbs_run(struct client *c, struct thumbs_data *data, const char *text,
-    const char *kind, u_int pane_id, int upcase)
+    const char *kind, u_int pane_id, int upcase, int multi)
 {
 	struct options			*oo = data->w->options;
 	struct args_command_state	*state;
@@ -1172,11 +1247,14 @@ thumbs_run(struct client *c, struct thumbs_data *data, const char *text,
 	cmdq_add_format(qstate, "thumbs_match", "%s", text);
 	cmdq_add_format(qstate, "thumbs_kind", "%s", kind);
 	cmdq_add_format(qstate, "thumbs_upcase", "%d", upcase);
+	cmdq_add_format(qstate, "thumbs_multi", "%d", multi);
 	cmdq_add_format(qstate, "thumbs_pane_id", "%s", pane);
 	cmdq_add_format(qstate, "thumbs_target_pane_id", "%s", target);
 
 	/* A command given to display-thumbs overrides the options. */
-	if (upcase && data->upcase_cmd != NULL)
+	if (multi && data->multi_cmd != NULL)
+		state = data->multi_cmd;
+	else if (upcase && data->upcase_cmd != NULL)
 		state = data->upcase_cmd;
 	else
 		state = data->cmd;
@@ -1189,7 +1267,9 @@ thumbs_run(struct client *c, struct thumbs_data *data, const char *text,
 		goto out;
 	}
 
-	if (upcase)
+	if (multi)
+		action = thumbs_find_action(oo, "thumbs-multi-command", kind);
+	else if (upcase)
 		action = thumbs_find_action(oo, "thumbs-upcase-command", kind);
 	if (action == NULL || *action == '\0')
 		action = thumbs_find_action(oo, "thumbs-command", kind);
@@ -1207,6 +1287,51 @@ out:
 		free(error);
 	}
 	cmdq_free_state(qstate);
+}
+
+/*
+ * Run the command for the matches chosen in multi-selection mode. The kind is
+ * only set if all the matches have the same kind.
+ */
+static void
+thumbs_run_multi(struct client *c, struct thumbs_data *data)
+{
+	const char	*kind;
+	char		*text;
+	size_t		 size = 0;
+	u_int		 i;
+
+	if (data->nchosen == 0)
+		return;
+	for (i = 0; i < data->nchosen; i++)
+		size += strlen(data->chosen[i].text) + 1;
+	text = xmalloc(size);
+	*text = '\0';
+
+	kind = data->chosen[0].kind;
+	for (i = 0; i < data->nchosen; i++) {
+		if (i != 0)
+			strlcat(text, " ", size);
+		strlcat(text, data->chosen[i].text, size);
+		if (strcmp(data->chosen[i].kind, kind) != 0)
+			kind = "";
+	}
+	thumbs_run(c, data, text, kind, data->chosen[0].pane_id, 0, 1);
+	free(text);
+}
+
+/* Choose a match; returns 1 if the overlay should be closed. */
+static int
+thumbs_choose(struct client *c, struct thumbs_data *data,
+    struct thumbs_match *m, int upcase)
+{
+	if (!data->multi) {
+		thumbs_run(c, data, m->text, m->kind, m->pane_id, upcase, 0);
+		return (1);
+	}
+	thumbs_toggle(data, m);
+	thumbs_clear_typed(data);
+	return (0);
 }
 
 /* Handle a key; returns 1 if the overlay should be closed. */
@@ -1230,6 +1355,10 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 	switch (key) {
 	case '\033':
 	case '['|KEYC_CTRL:
+		if (!data->multi || data->typed_len == 0)
+			return (1);
+		thumbs_clear_typed(data);
+		return (0);
 	case 'c'|KEYC_CTRL:
 	case 'g'|KEYC_CTRL:
 		return (1);
@@ -1239,6 +1368,14 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 			data->typed[--data->typed_len] = '\0';
 			thumbs_render_all(data);
 		}
+		return (0);
+	case ' ':
+		if (data->multi) {
+			thumbs_run_multi(c, data);
+			return (1);
+		}
+		data->multi = 1;
+		thumbs_render_all(data);
 		return (0);
 	}
 
@@ -1265,13 +1402,15 @@ thumbs_key(struct client *c, struct thumbs_data *data, struct key_event *event)
 		if (strncmp(match->hint, data->typed, data->typed_len) == 0)
 			prefix = 1;
 	}
-	if (hit != NULL) {
-		thumbs_run(c, data, hit->text, hit->kind, hit->pane_id,
-		    ch != lower);
-		return (1);
+	if (hit != NULL)
+		return (thumbs_choose(c, data, hit, ch != lower));
+	if (!prefix) {
+		/* An unknown key closes, except in multi-selection mode. */
+		if (!data->multi)
+			return (1);
+		data->typed[--data->typed_len] = '\0';
+		return (0);
 	}
-	if (!prefix)
-		return (1);
 	thumbs_render_all(data);
 	return (0);
 }
@@ -1438,6 +1577,8 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 			args_make_commands_free(opts->cmd);
 		if (opts->upcase_cmd != NULL)
 			args_make_commands_free(opts->upcase_cmd);
+		if (opts->multi_cmd != NULL)
+			args_make_commands_free(opts->multi_cmd);
 		thumbs_close(w);
 		return (0);
 	}
@@ -1445,10 +1586,12 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	data = xcalloc(1, sizeof *data);
 	data->cmd = opts->cmd;
 	data->upcase_cmd = opts->upcase_cmd;
+	data->multi_cmd = opts->multi_cmd;
 	data->w = w;
 	cmd_find_copy_state(&data->fs, fs);
 	data->target_id = active_wp->id;
 
+	data->multi = opts->multi;
 	osc8 = !opts->no_osc8 && !opts->no_default_patterns;
 
 	if (opts->position == NULL)
@@ -1473,6 +1616,7 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	ft = format_create_defaults(NULL, c, fs->s, fs->wl, active_wp);
 	style_apply(&data->hint_gc, oo, "thumbs-hint-style", ft);
 	style_apply(&data->match_gc, oo, "thumbs-match-style", ft);
+	style_apply(&data->multi_gc, oo, "thumbs-multi-style", ft);
 	style_apply(&data->dim_gc, oo, "thumbs-dim-style", ft);
 	style_apply(&data->alternate_gc, oo, "thumbs-alternate-style", ft);
 	format_free(ft);

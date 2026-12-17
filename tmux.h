@@ -1293,6 +1293,7 @@ typedef void (*menu_choice_cb)(struct menu *, u_int, key_code, void *);
 /* Thumbs overlay options. */
 struct thumbs_options {
 	int				  active_only;
+	int				  multi;
 	int				  no_osc8;
 	int				  no_default_patterns;
 
@@ -1304,6 +1305,7 @@ struct thumbs_options {
 
 	struct args_command_state	 *cmd;
 	struct args_command_state	 *upcase_cmd;
+	struct args_command_state	 *multi_cmd;
 };
 
 /*

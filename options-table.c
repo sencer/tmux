@@ -2013,6 +2013,25 @@ const struct options_table_entry options_table[] = {
 		  "preserves original cell colours."
 	},
 
+	{ .name = "thumbs-multi-command",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .flags = OPTIONS_TABLE_IS_ARRAY,
+	  .default_str = "",
+	  .separator = "",
+	  .text = "Array of kinds=command entries run when 'display-thumbs' "
+		  "multi-selection is finished."
+	},
+
+	{ .name = "thumbs-multi-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "fg=yellow,bg=black,bold",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style of multi-selected matches in 'display-thumbs'."
+	},
+
 	{ .name = "thumbs-patterns",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,

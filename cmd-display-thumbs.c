@@ -37,9 +37,10 @@ const struct cmd_entry cmd_display_thumbs_entry = {
 	.description = "Display hints for matching text in visible panes.",
 	.alias = "thumbs",
 
-	.args = { "a:NOpP:t:U:x:", 0, 1, cmd_display_thumbs_args_parse },
-	.usage = "[-NOp] [-a alphabet] [-P position] " CMD_TARGET_PANE_USAGE
-		 " [-U upcase-command] [-x regexp] [command]",
+	.args = { "a:mM:NOpP:t:U:x:", 0, 1, cmd_display_thumbs_args_parse },
+	.usage = "[-mNOp] [-a alphabet] [-M multi-command] [-P position] "
+		 CMD_TARGET_PANE_USAGE " [-U upcase-command] [-x regexp] "
+		 "[command]",
 
 	.target = { 't', CMD_FIND_PANE, 0 },
 
@@ -67,6 +68,7 @@ cmd_display_thumbs_exec(struct cmd *self, struct cmdq_item *item)
 
 	memset(&opts, 0, sizeof opts);
 	opts.active_only = args_has(args, 'p');
+	opts.multi = args_has(args, 'm');
 	opts.no_osc8 = args_has(args, 'O');
 	opts.no_default_patterns = args_has(args, 'N');
 
@@ -88,11 +90,15 @@ cmd_display_thumbs_exec(struct cmd *self, struct cmdq_item *item)
 	/*
 	 * args_make_commands_prepare uses the default command when the
 	 * argument index is past the last argument, so passing args_count
-	 * makes a command from the -U value.
+	 * makes a command from the -U and -M values.
 	 */
 	if (args_has(args, 'U')) {
 		opts.upcase_cmd = args_make_commands_prepare(self, item,
 		    args_count(args), args_get(args, 'U'), 0, 0);
+	}
+	if (args_has(args, 'M')) {
+		opts.multi_cmd = args_make_commands_prepare(self, item,
+		    args_count(args), args_get(args, 'M'), 0, 0);
 	}
 
 	retval = thumbs_display(c, target, &opts, &cause);
