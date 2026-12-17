@@ -160,6 +160,7 @@ struct thumbs_data {
 	struct grid_cell	 hint_gc;
 	struct grid_cell	 match_gc;
 	struct grid_cell	 dim_gc;
+	struct grid_cell	 alternate_gc;
 
 	struct args_command_state *cmd;
 	struct args_command_state *upcase_cmd;
@@ -775,8 +776,8 @@ thumbs_style_cell(struct grid_cell *gc, const struct grid_cell *style)
 }
 
 static void
-thumbs_draw_match(struct thumbs_pane *tp, struct thumbs_match *m,
-    const struct grid_cell *style)
+thumbs_draw_match(struct thumbs_data *data, struct thumbs_pane *tp,
+    struct thumbs_match *m, const struct grid_cell *style)
 {
 	struct grid_cell	 gc, pad;
 	u_int			 i, cx, cy;
@@ -785,6 +786,9 @@ thumbs_draw_match(struct thumbs_pane *tp, struct thumbs_match *m,
 		cx = m->cells[i].x;
 		cy = m->cells[i].y;
 		grid_view_get_cell(tp->snap.grid, cx, cy, &gc);
+		/* Alternate background only; the match style does the rest. */
+		if (cy % 2 == 1 && data->alternate_gc.bg != 8)
+			gc.bg = data->alternate_gc.bg;
 		thumbs_style_cell(&gc, style);
 		grid_view_set_cell(tp->out.grid, cx, cy, &gc);
 		if (gc.data.width != 2 || cx + 1 >= tp->sx)
@@ -866,6 +870,13 @@ thumbs_render_pane(struct thumbs_data *data, u_int pane_idx)
 				gc.fg = data->dim_gc.fg;
 			if (data->dim_gc.bg != 8)
 				gc.bg = data->dim_gc.bg;
+			if (y % 2 == 1) {
+				gc.attr |= data->alternate_gc.attr;
+				if (data->alternate_gc.fg != 8)
+					gc.fg = data->alternate_gc.fg;
+				if (data->alternate_gc.bg != 8)
+					gc.bg = data->alternate_gc.bg;
+			}
 			grid_view_set_cell(tp->out.grid, x, y, &gc);
 		}
 	}
@@ -876,7 +887,7 @@ thumbs_render_pane(struct thumbs_data *data, u_int pane_idx)
 			continue;
 		visible = thumbs_match_visible(data, m);
 		if (visible)
-			thumbs_draw_match(tp, m, &data->match_gc);
+			thumbs_draw_match(data, tp, m, &data->match_gc);
 	}
 
 	for (i = 0; i < data->nmatches; i++) {
@@ -1383,6 +1394,7 @@ thumbs_display(struct client *c, struct cmd_find_state *fs,
 	style_apply(&data->hint_gc, oo, "thumbs-hint-style", ft);
 	style_apply(&data->match_gc, oo, "thumbs-match-style", ft);
 	style_apply(&data->dim_gc, oo, "thumbs-dim-style", ft);
+	style_apply(&data->alternate_gc, oo, "thumbs-alternate-style", ft);
 	format_free(ft);
 
 	if (thumbs_get_patterns(oo, opts, &patterns, &npatterns, cause) != 0)

@@ -1966,6 +1966,15 @@ const struct options_table_entry options_table[] = {
 	  .text = "Letters used for 'display-thumbs' hints."
 	},
 
+	{ .name = "thumbs-alternate-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "default",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style applied to every other line in 'display-thumbs'."
+	},
+
 	{ .name = "thumbs-command",
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,
