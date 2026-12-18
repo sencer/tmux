@@ -350,21 +350,13 @@ static void
 args_copy_copy_value(struct args_value *to, struct args_value *from, int argc,
     char **argv)
 {
-	char	*s, *expanded;
-	int	 i;
-
 	to->type = from->type;
 	switch (from->type) {
 	case ARGS_NONE:
 		break;
 	case ARGS_STRING:
-		expanded = xstrdup(from->string);
-		for (i = 0; i < argc; i++) {
-			s = cmd_template_replace(expanded, argv[i], i + 1);
-			free(expanded);
-			expanded = s;
-		}
-		to->string = expanded;
+		to->string = cmd_template_replace_many(from->string, argc,
+		    argv);
 		break;
 	case ARGS_COMMANDS:
 		to->cmdlist = cmd_list_copy(from->cmdlist, argc, argv);
@@ -821,8 +813,7 @@ args_make_commands(struct args_command_state *state, int argc, char **argv,
     char **error)
 {
 	struct cmd_parse_result	*pr;
-	char			*cmd, *new_cmd;
-	int			 i;
+	char			*cmd;
 
 	if (state->cmdlist != NULL) {
 		if (argc == 0) {
@@ -832,15 +823,9 @@ args_make_commands(struct args_command_state *state, int argc, char **argv,
 		return (cmd_list_copy(state->cmdlist, argc, argv));
 	}
 
-	cmd = xstrdup(state->cmd);
-	log_debug("%s: %s", __func__, cmd);
+	log_debug("%s: %s", __func__, state->cmd);
 	cmd_log_argv(argc, argv, __func__);
-	for (i = 0; i < argc; i++) {
-		new_cmd = cmd_template_replace(cmd, argv[i], i + 1);
-		log_debug("%s: %%%u %s: %s", __func__, i + 1, argv[i], new_cmd);
-		free(cmd);
-		cmd = new_cmd;
-	}
+	cmd = cmd_template_replace_many(state->cmd, argc, argv);
 	log_debug("%s: %s", __func__, cmd);
 
 	pr = cmd_parse_from_string(cmd, &state->pi);

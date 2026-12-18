@@ -836,6 +836,37 @@ cmd_mouse_pane(struct mouse_event *m, struct session **sp,
 	return (wp);
 }
 
+enum cmd_template_quote {
+	CMD_TEMPLATE_NQ,
+	CMD_TEMPLATE_SQ,
+	CMD_TEMPLATE_DQ
+};
+
+static void
+cmd_template_append(char **buf, size_t *len, const char *s,
+    enum cmd_template_quote quote)
+{
+	const char	*cp, dquote[] = "\"\\$;~";
+	size_t		 slen = strlen(s);
+
+	if (slen >= SIZE_MAX / 4 || *len > SIZE_MAX - (slen * 4) - 1)
+		fatalx("argument too long");
+	*buf = xrealloc(*buf, *len + (slen * 4) + 1);
+	for (cp = s; *cp != '\0'; cp++) {
+		if (quote == CMD_TEMPLATE_SQ && *cp == '\'') {
+			(*buf)[(*len)++] = '\'';
+			(*buf)[(*len)++] = '\\';
+			(*buf)[(*len)++] = '\'';
+			(*buf)[(*len)++] = '\'';
+			continue;
+		}
+		if (quote == CMD_TEMPLATE_DQ && strchr(dquote, *cp) != NULL)
+			(*buf)[(*len)++] = '\\';
+		(*buf)[(*len)++] = *cp;
+	}
+	(*buf)[*len] = '\0';
+}
+
 /*
  * Replace the first %% or any %idx in template by s. %% is intended for use in
  * single quotes, so ' is escaped. %%% and %idx% are for double quotes, so a
@@ -845,10 +876,10 @@ char *
 cmd_template_replace(const char *template, const char *s, int idx)
 {
 	char			 ch, *buf;
-	const char		*ptr, *cp, dquote[] = "\"\\$;~";
+	const char		*ptr;
 	int			 replaced;
-	size_t			 len, slen;
-	enum { NQ, SQ, DQ }	 quote;
+	size_t			 len;
+	enum cmd_template_quote	 quote;
 
 	if (strchr(template, '%') == NULL)
 		return (xstrdup(template));
@@ -864,9 +895,9 @@ cmd_template_replace(const char *template, const char *s, int idx)
 		case '%':
 			if (*ptr >= '1' && *ptr <= '9' && *ptr - '0' == idx) {
 				ptr++;
-				quote = NQ;
+				quote = CMD_TEMPLATE_NQ;
 				if (*ptr == '%') {
-					quote = DQ;
+					quote = CMD_TEMPLATE_DQ;
 					ptr++;
 				}
 			} else {
@@ -874,31 +905,70 @@ cmd_template_replace(const char *template, const char *s, int idx)
 					break;
 				replaced = 1;
 				ptr++;
-				quote = SQ;
+				quote = CMD_TEMPLATE_SQ;
 				if (*ptr == '%') {
-					quote = DQ;
+					quote = CMD_TEMPLATE_DQ;
 					ptr++;
 				}
 			}
+			cmd_template_append(&buf, &len, s, quote);
+			continue;
+		}
+		if (len > SIZE_MAX - 2)
+			fatalx("argument too long");
+		buf = xrealloc(buf, len + 2);
+		buf[len++] = ch;
+		buf[len] = '\0';
+	}
 
-			slen = strlen(s);
-			if (slen >= SIZE_MAX / 4 ||
-			    len > SIZE_MAX - (slen * 4) - 1)
-				fatalx("argument too long");
-			buf = xrealloc(buf, len + (slen * 4) + 1);
-			for (cp = s; *cp != '\0'; cp++) {
-				if (quote == SQ && *cp == '\'') {
-					buf[len++] = '\'';
-					buf[len++] = '\\';
-					buf[len++] = '\'';
-					buf[len++] = '\'';
-					continue;
+	log_debug("%s: %s -> %s", __func__, template, buf);
+	return (buf);
+}
+
+/*
+ * Like cmd_template_replace, but replace %% and %1..%9 from argv in a single
+ * pass so % sequences inside inserted values are not expanded again.
+ */
+char *
+cmd_template_replace_many(const char *template, int argc, char **argv)
+{
+	char			 ch, *buf;
+	const char		*ptr;
+	size_t			 len = 0;
+	int			 idx, next = 0;
+	enum cmd_template_quote	 quote;
+
+	if (argc <= 0 || strchr(template, '%') == NULL)
+		return (xstrdup(template));
+
+	buf = xmalloc(1);
+	*buf = '\0';
+
+	ptr = template;
+	while (*ptr != '\0') {
+		switch (ch = *ptr++) {
+		case '%':
+			if (*ptr >= '1' && *ptr <= '9') {
+				idx = *ptr - '1';
+				if (idx >= argc)
+					break;
+				ptr++;
+				quote = CMD_TEMPLATE_NQ;
+				if (*ptr == '%') {
+					quote = CMD_TEMPLATE_DQ;
+					ptr++;
 				}
-				if (quote == DQ && strchr(dquote, *cp) != NULL)
-					buf[len++] = '\\';
-				buf[len++] = *cp;
-			}
-			buf[len] = '\0';
+			} else if (*ptr == '%' && next < argc) {
+				idx = next++;
+				ptr++;
+				quote = CMD_TEMPLATE_SQ;
+				if (*ptr == '%') {
+					quote = CMD_TEMPLATE_DQ;
+					ptr++;
+				}
+			} else
+				break;
+			cmd_template_append(&buf, &len, argv[idx], quote);
 			continue;
 		}
 		if (len > SIZE_MAX - 2)
