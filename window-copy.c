@@ -196,6 +196,7 @@ static u_int	window_copy_clip_width(u_int, u_int, u_int, u_int);
 static u_int	window_copy_search_mark_match(struct window_copy_mode_data *,
 		    u_int , u_int, u_int, int);
 static void	window_copy_jump_clear(struct window_copy_mode_data *);
+static void	window_copy_jump_cancel(struct window_mode_entry *);
 
 const struct window_mode window_copy_mode = {
 	.name = "copy-mode",
@@ -416,8 +417,17 @@ struct window_copy_mode_data {
 	u_int			 jump_row0_end;
 	int			 jump_nomatch;
 	int			 jump_can_undo;
+	int			 jump_range;
+	int			 jump_step;		/* 0 start, 1 end */
+	int			 jump_cancel;
+	int			 jump_set_paste;
+	int			 jump_set_clip;
 	int			 jump_single_start;
+	int			 jump_single_end;
 	struct utf8_data	 jump_start_char;
+	struct utf8_data	 jump_end_char;
+	u_int			 jump_start_x;
+	u_int			 jump_start_y;
 	u_int			 jump_saved_cx;
 	u_int			 jump_saved_cy;
 	u_int			 jump_saved_oy;
@@ -1301,10 +1311,22 @@ window_copy_formats(struct window_mode_entry *wme, struct format_tree *ft)
 	    window_copy_cursor_hyperlink_cb);
 
 	if (data->jump_state == WINDOW_COPY_JUMP_CHAR) {
-		format_add(ft, "copy_jump_state", "%s",
-		    data->jump_nomatch ? "no matches" : "jump?");
-	} else if (data->jump_state == WINDOW_COPY_JUMP_PICK)
-		format_add(ft, "copy_jump_state", "jump");
+		if (data->jump_nomatch)
+			format_add(ft, "copy_jump_state", "no matches");
+		else if (!data->jump_range)
+			format_add(ft, "copy_jump_state", "jump?");
+		else if (data->jump_step == 0)
+			format_add(ft, "copy_jump_state", "start?");
+		else
+			format_add(ft, "copy_jump_state", "end?");
+	} else if (data->jump_state == WINDOW_COPY_JUMP_PICK) {
+		if (!data->jump_range)
+			format_add(ft, "copy_jump_state", "jump");
+		else if (data->jump_step == 0)
+			format_add(ft, "copy_jump_state", "start");
+		else
+			format_add(ft, "copy_jump_state", "end");
+	}
 }
 
 static struct screen *
@@ -3222,9 +3244,29 @@ window_copy_cmd_jump_hint(struct window_copy_cmd_state *cs)
 	struct window_copy_mode_data	*data = cs->wme->data;
 
 	window_copy_jump_save(cs->wme);
+	data->jump_range = 0;
+	data->jump_step = 0;
 	data->jump_state = WINDOW_COPY_JUMP_CHAR;
 	data->jump_nomatch = 0;
 	data->jump_single_start = 0;
+	return (WINDOW_COPY_CMD_MOVE);
+}
+
+static enum window_copy_cmd_action
+window_copy_cmd_jump_select(struct window_copy_cmd_state *cs)
+{
+	struct window_copy_mode_data	*data = cs->wme->data;
+
+	window_copy_jump_save(cs->wme);
+	data->jump_range = 1;
+	data->jump_step = 0;
+	data->jump_cancel = args_has(cs->wargs, 'c');
+	data->jump_set_paste = !args_has(cs->wargs, 'P');
+	data->jump_set_clip = !args_has(cs->wargs, 'C');
+	data->jump_single_start = 0;
+	data->jump_single_end = 0;
+	data->jump_state = WINDOW_COPY_JUMP_CHAR;
+	data->jump_nomatch = 0;
 	return (WINDOW_COPY_CMD_MOVE);
 }
 
@@ -3978,6 +4020,12 @@ static const struct {
 	  .clear = WINDOW_COPY_CMD_CLEAR_EMACS_ONLY,
 	  .f = window_copy_cmd_jump_reverse
 	},
+	{ .command = "jump-select",
+	  .args = { "cCP", 0, 0, NULL },
+	  .flags = 0,
+	  .clear = WINDOW_COPY_CMD_CLEAR_EMACS_ONLY,
+	  .f = window_copy_cmd_jump_select
+	},
 	{ .command = "jump-to-backward",
 	  .args = { "", 1, 1, NULL },
 	  .flags = 0,
@@ -4426,7 +4474,7 @@ window_copy_command(struct window_mode_entry *wme, struct client *c,
 		window_copy_move_mouse(m);
 
 	was_jump = (data->jump_state != WINDOW_COPY_JUMP_OFF);
-	window_copy_jump_clear(data);
+	window_copy_jump_cancel(wme);
 
 	cs.wme = wme;
 	cs.args = args;
@@ -8243,6 +8291,8 @@ window_copy_jump_clear(struct window_copy_mode_data *data)
 	data->jump_state = WINDOW_COPY_JUMP_OFF;
 	data->jump_nomatch = 0;
 	data->jump_can_undo = 0;
+	data->jump_range = 0;
+	data->jump_step = 0;
 }
 
 static void
@@ -8275,6 +8325,16 @@ window_copy_jump_restore(struct window_mode_entry *wme)
 	data->cursordrag = CURSORDRAG_NONE;
 	window_copy_set_selection(wme, 0, 1);
 	data->cursordrag = data->jump_saved_drag;
+}
+
+static void
+window_copy_jump_cancel(struct window_mode_entry *wme)
+{
+	struct window_copy_mode_data	*data = wme->data;
+
+	if (data->jump_range && data->jump_step == 1)
+		window_copy_jump_restore(wme);
+	window_copy_jump_clear(data);
 }
 
 static u_int
@@ -8426,17 +8486,23 @@ window_copy_jump_assign_hints(struct window_mode_entry *wme)
 	cy = screen_hsize(data->backing) + data->cy - data->oy;
 	cx = data->cx;
 	order = xcalloc(count, sizeof *order);
-	for (i = 0; i < count; i++) {
-		order[i].idx = i;
-		dx = data->jump_matches[i].fx > cx ?
-		    data->jump_matches[i].fx - cx :
-		    cx - data->jump_matches[i].fx;
-		dy = data->jump_matches[i].fy > cy ?
-		    data->jump_matches[i].fy - cy :
-		    cy - data->jump_matches[i].fy;
-		order[i].dist = (uint64_t)dy * dy * 4 + (uint64_t)dx * dx;
+	if (data->jump_range && data->jump_step == 1) {
+		for (i = 0; i < count; i++)
+			order[i].idx = i;
+	} else {
+		for (i = 0; i < count; i++) {
+			order[i].idx = i;
+			dx = data->jump_matches[i].fx > cx ?
+			    data->jump_matches[i].fx - cx :
+			    cx - data->jump_matches[i].fx;
+			dy = data->jump_matches[i].fy > cy ?
+			    data->jump_matches[i].fy - cy :
+			    cy - data->jump_matches[i].fy;
+			order[i].dist = (uint64_t)dy * dy * 4 +
+			    (uint64_t)dx * dx;
+		}
+		qsort(order, count, sizeof *order, window_copy_jump_cmp_dist);
 	}
-	qsort(order, count, sizeof *order, window_copy_jump_cmp_dist);
 
 	hints = window_copy_jump_generate_hints(letters, nletters, count);
 	for (i = 0; i < count; i++)
@@ -8482,6 +8548,10 @@ window_copy_jump_collect(struct window_mode_entry *wme,
 	u_int				 width = data->line_width;
 	u_int				 end = data->ox + sx - width;
 	u_int				 py, fy, fx, len, cap = 0, x;
+	int				 after = 0;
+
+	if (data->jump_range && data->jump_step == 1)
+		after = 1;
 
 	window_copy_jump_free_matches(data);
 	pos_mask = window_copy_get_position_mask(wp);
@@ -8494,10 +8564,16 @@ window_copy_jump_collect(struct window_mode_entry *wme,
 
 	for (py = 0; py < sy; py++) {
 		fy = hsize - data->oy + py;
+		if (after && fy < data->jump_start_y)
+			continue;
 		len = window_copy_copy_line_length(wme, fy, NULL);
 		if (len > end)
 			len = end;
-		for (fx = data->ox; fx < len; fx++) {
+		fx = data->ox;
+		if (after && fy == data->jump_start_y &&
+		    fx <= data->jump_start_x)
+			fx = data->jump_start_x + 1;
+		for (; fx < len; fx++) {
 			if (py == 0 && pos_mask != NULL &&
 			    pos_mask[width + (fx - data->ox)])
 				continue;
@@ -8527,24 +8603,81 @@ window_copy_jump_collect(struct window_mode_entry *wme,
 }
 
 static void
-window_copy_jump_apply(struct window_mode_entry *wme, u_int fx, u_int fy)
+window_copy_jump_apply(struct window_mode_entry *wme, struct session *s,
+    u_int fx, u_int fy)
 {
 	struct window_copy_mode_data	*data = wme->data;
+	struct grid_cell		 gc;
+	u_int				 line_len, width;
+	int				 cancel, set_paste, set_clip;
 
-	window_copy_jump_clear(data);
+	if (!data->jump_range) {
+		window_copy_jump_free_matches(data);
+		data->jump_state = WINDOW_COPY_JUMP_OFF;
+		data->jump_nomatch = 0;
+		window_copy_scroll_to(wme, fx, fy, 1);
+		data->jump_can_undo = 1;
+		window_copy_redraw_screen(wme);
+		return;
+	}
+
+	if (data->jump_step == 0) {
+		window_copy_jump_free_matches(data);
+		data->lineflag = LINE_SEL_NONE;
+		data->rectflag = 0;
+		data->selflag = SEL_CHAR;
+		window_copy_scroll_to(wme, fx, fy, 1);
+		window_copy_start_selection(wme);
+		data->jump_start_x = fx;
+		data->jump_start_y = fy;
+		data->jump_step = 1;
+		data->jump_state = WINDOW_COPY_JUMP_CHAR;
+		data->jump_nomatch = 0;
+		window_copy_redraw_screen(wme);
+		return;
+	}
+
+	if (options_get_number(wme->wp->window->options, "mode-keys") ==
+	    MODEKEY_EMACS) {
+		grid_get_cell(data->backing->grid, fx, fy, &gc);
+		width = gc.data.width > 0 ? gc.data.width : 1;
+		line_len = window_copy_copy_line_length(wme, fy, NULL);
+		fx += width;
+		if (fx > line_len)
+			fx = line_len;
+	}
+
+	cancel = data->jump_cancel;
+	set_paste = data->jump_set_paste;
+	set_clip = data->jump_set_clip;
+	window_copy_jump_free_matches(data);
+	data->jump_state = WINDOW_COPY_JUMP_OFF;
+	data->jump_nomatch = 0;
 	window_copy_scroll_to(wme, fx, fy, 1);
+	if (s != NULL)
+		window_copy_copy_selection(wme, NULL, set_paste, set_clip);
+	if (cancel) {
+		window_copy_jump_clear(data);
+		window_copy_clear_selection(wme);
+		window_pane_reset_mode(wme->wp);
+		return;
+	}
 	data->jump_can_undo = 1;
 	window_copy_redraw_screen(wme);
 }
 
 static void
-window_copy_jump_target(struct window_mode_entry *wme,
+window_copy_jump_target(struct window_mode_entry *wme, struct session *s,
     const struct utf8_data *target)
 {
 	struct window_copy_mode_data	*data = wme->data;
+	int				 single;
 	u_int				 fx, fy;
 
-	data->jump_start_char = *target;
+	if (data->jump_range && data->jump_step == 1)
+		data->jump_end_char = *target;
+	else
+		data->jump_start_char = *target;
 
 	/*
 	 * Set PICK before collecting so the position mask has the right width.
@@ -8560,21 +8693,88 @@ window_copy_jump_target(struct window_mode_entry *wme,
 		window_copy_redraw_lines(wme, 0, 1);
 		return;
 	}
-	if (data->jump_nmatches == 1) {
-		data->jump_single_start = 1;
+	single = (data->jump_nmatches == 1);
+	if (data->jump_range && data->jump_step == 1)
+		data->jump_single_end = single;
+	else
+		data->jump_single_start = single;
+	if (single) {
 		fx = data->jump_matches[0].fx;
 		fy = data->jump_matches[0].fy;
-		window_copy_jump_apply(wme, fx, fy);
+		window_copy_jump_apply(wme, s, fx, fy);
 		return;
 	}
-	data->jump_single_start = 0;
 	window_copy_jump_assign_hints(wme);
 	window_copy_redraw_screen(wme);
 }
 
+static void
+window_copy_jump_undo(struct window_mode_entry *wme, struct session *s)
+{
+	struct window_copy_mode_data	*data = wme->data;
+	const struct utf8_data		*prev;
+	int				 single;
+
+	if (data->jump_state == WINDOW_COPY_JUMP_OFF) {
+		data->jump_can_undo = 0;
+		if (!data->jump_range) {
+			window_copy_jump_restore(wme);
+			single = data->jump_single_start;
+			prev = &data->jump_start_char;
+		} else {
+			data->lineflag = LINE_SEL_NONE;
+			data->rectflag = 0;
+			data->selflag = SEL_CHAR;
+			window_copy_scroll_to(wme, data->jump_start_x,
+			    data->jump_start_y, 1);
+			window_copy_start_selection(wme);
+			data->jump_step = 1;
+			single = data->jump_single_end;
+			prev = &data->jump_end_char;
+		}
+		if (!single) {
+			window_copy_jump_target(wme, s, prev);
+			return;
+		}
+		data->jump_state = WINDOW_COPY_JUMP_CHAR;
+		data->jump_nomatch = 0;
+		window_copy_redraw_screen(wme);
+		return;
+	}
+
+	if (data->jump_state == WINDOW_COPY_JUMP_PICK) {
+		if (data->jump_typed_len > 0) {
+			data->jump_typed[--data->jump_typed_len] = '\0';
+			window_copy_redraw_screen(wme);
+			return;
+		}
+		window_copy_jump_free_matches(data);
+		data->jump_state = WINDOW_COPY_JUMP_CHAR;
+		data->jump_nomatch = 0;
+		window_copy_redraw_screen(wme);
+		return;
+	}
+
+	if (data->jump_range && data->jump_step == 1) {
+		window_copy_jump_restore(wme);
+		data->jump_step = 0;
+		data->jump_nomatch = 0;
+		if (!data->jump_single_start) {
+			window_copy_jump_target(wme, s, &data->jump_start_char);
+			return;
+		}
+		data->jump_state = WINDOW_COPY_JUMP_CHAR;
+		window_copy_redraw_screen(wme);
+		return;
+	}
+
+	window_copy_jump_clear(data);
+	window_copy_redraw_lines(wme, 0, 1);
+}
+
 int
 window_copy_jump_key(struct window_pane *wp, __unused struct client *c,
-    __unused struct session *s, key_code key, __unused struct mouse_event *m)
+    struct session *s, key_code key, __unused struct mouse_event *m)
 {
 	struct window_mode_entry	*wme = TAILQ_FIRST(&wp->modes);
 	struct window_copy_mode_data	*data;
@@ -8593,29 +8793,20 @@ window_copy_jump_key(struct window_pane *wp, __unused struct client *c,
 		if (!data->jump_can_undo)
 			return (0);
 		if (key & KEYC_PASTE) {
-			data->jump_can_undo = 0;
+			window_copy_jump_clear(data);
 			return (0);
 		}
 		key &= ~KEYC_MASK_FLAGS;
 		if (KEYC_IS_MOUSE(key)) {
-			if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
-				return (0);
-			data->jump_can_undo = 0;
+			if (!KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
+				window_copy_jump_clear(data);
 			return (0);
 		}
 		if (key != KEYC_BSPACE && key != ('h'|KEYC_CTRL)) {
-			data->jump_can_undo = 0;
+			window_copy_jump_clear(data);
 			return (0);
 		}
-		data->jump_can_undo = 0;
-		window_copy_jump_restore(wme);
-		if (!data->jump_single_start) {
-			window_copy_jump_target(wme, &data->jump_start_char);
-			return (1);
-		}
-		data->jump_state = WINDOW_COPY_JUMP_CHAR;
-		data->jump_nomatch = 0;
-		window_copy_redraw_screen(wme);
+		window_copy_jump_undo(wme, s);
 		return (1);
 	}
 
@@ -8626,7 +8817,7 @@ window_copy_jump_key(struct window_pane *wp, __unused struct client *c,
 	if (KEYC_IS_MOUSE(key)) {
 		if (KEYC_IS_TYPE(key, KEYC_TYPE_MOUSEMOVE))
 			return (1);
-		window_copy_jump_clear(data);
+		window_copy_jump_cancel(wme);
 		window_copy_redraw_screen(wme);
 		return (0);
 	}
@@ -8636,25 +8827,12 @@ window_copy_jump_key(struct window_pane *wp, __unused struct client *c,
 	case '['|KEYC_CTRL:
 	case 'c'|KEYC_CTRL:
 	case 'g'|KEYC_CTRL:
-		window_copy_jump_clear(data);
+		window_copy_jump_cancel(wme);
 		window_copy_redraw_screen(wme);
 		return (1);
 	case KEYC_BSPACE:
 	case 'h'|KEYC_CTRL:
-		if (data->jump_state == WINDOW_COPY_JUMP_PICK) {
-			if (data->jump_typed_len > 0) {
-				data->jump_typed[--data->jump_typed_len] = '\0';
-				window_copy_redraw_screen(wme);
-				return (1);
-			}
-			window_copy_jump_free_matches(data);
-			data->jump_state = WINDOW_COPY_JUMP_CHAR;
-			data->jump_nomatch = 0;
-			window_copy_redraw_screen(wme);
-			return (1);
-		}
-		window_copy_jump_clear(data);
-		window_copy_redraw_lines(wme, 0, 1);
+		window_copy_jump_undo(wme, s);
 		return (1);
 	}
 
@@ -8675,7 +8853,7 @@ window_copy_jump_key(struct window_pane *wp, __unused struct client *c,
 				return (1);
 		} else
 			return (1);
-		window_copy_jump_target(wme, &ud);
+		window_copy_jump_target(wme, s, &ud);
 		return (1);
 	}
 
@@ -8699,7 +8877,7 @@ window_copy_jump_key(struct window_pane *wp, __unused struct client *c,
 	if (hit != NULL) {
 		fx = hit->fx;
 		fy = hit->fy;
-		window_copy_jump_apply(wme, fx, fy);
+		window_copy_jump_apply(wme, s, fx, fy);
 		return (1);
 	}
 	if (!prefix) {

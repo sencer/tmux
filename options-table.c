@@ -1683,7 +1683,7 @@ const struct options_table_entry options_table[] = {
 	  .type = OPTIONS_TABLE_STRING,
 	  .scope = OPTIONS_TABLE_WINDOW,
 	  .default_str = "asdfqwerzxcvjklmiuopghtybn",
-	  .text = "Letters used for 'jump-hint' hints in copy mode."
+	  .text = "Letters used for jump hints in copy mode."
 	},
 
 	{ .name = "copy-mode-keep-column",

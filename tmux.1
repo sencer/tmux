@@ -2195,6 +2195,23 @@ Backspace undoes the previous step or jump.
 Repeat the last jump in the reverse direction (forward becomes backward and
 backward becomes forward).
 .It Xo
+.Ic jump\-select
+.Op Fl cCP
+.Xc
+Select and copy a range using two
+.Ic jump\-hint
+prompts: the first picks the start cell and the second picks an end cell
+after the start cell, then copies the selection while keeping it
+highlighted in copy mode.
+With
+.Fl c ,
+also clear the selection and exit copy mode;
+.Fl C
+and
+.Fl P
+behave as for
+.Ic copy\-selection .
+.It Xo
 .Ic jump\-to\-backward
 .Ar to
 (vi: T)
