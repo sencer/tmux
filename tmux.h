@@ -4293,6 +4293,8 @@ u_int		 window_copy_get_line_number_width(struct window_pane *);
 u_char		*window_copy_get_position_mask(struct window_pane *);
 char		*window_copy_get_hyperlink(struct window_pane *, u_int, u_int);
 void		 window_copy_set_line_numbers(struct window_pane *, int);
+int		 window_copy_jump_key(struct window_pane *, struct client *,
+		     struct session *, key_code, struct mouse_event *);
 
 /* window-customize.c */
 extern const struct window_mode window_customize_mode;

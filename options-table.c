@@ -1615,13 +1615,14 @@ const struct options_table_entry options_table[] = {
 	  .default_str = "#[align=right]"
 			 "#{t/p:top_line_time}#{?#{e|>:#{top_line_time},0}, ,}"
 			 "[#{copy_position}/#{copy_position_limit}]"
+			 "#{?copy_jump_state, (#{copy_jump_state}),"
 			 "#{?search_timed_out, (timed out),"
 			 "#{?search_count_present, ("
 			 "#{?#{==:#{search_count},0},0 matches,"
 			 "#{?search_count_partial,#{search_count}+ matches,"
 			 "#{?#{==:#{search_count},1},1 of 1 match,"
 			 "#{?search_count_current,#{search_count_current} of "
-			 "#{search_count} matches,#{search_count} matches}}}}),}}",
+			 "#{search_count} matches,#{search_count} matches}}}}),}}}",
 	  .text = "Format of the position indicator in copy mode."
 	},
 
@@ -1676,6 +1677,13 @@ const struct options_table_entry options_table[] = {
 	  .choices = options_table_copy_mode_line_numbers_list,
 	  .default_num = 0,
 	  .text = "Line number mode in copy mode."
+	},
+
+	{ .name = "copy-mode-jump-alphabet",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "asdfqwerzxcvjklmiuopghtybn",
+	  .text = "Letters used for 'jump-hint' hints in copy mode."
 	},
 
 	{ .name = "copy-mode-keep-column",

@@ -2294,6 +2294,13 @@ server_client_handle_key0(struct client *c, struct key_event *event,
 		}
 	}
 
+	/* Offer the key to copy-mode jump if active on the current pane. */
+	wp = s->curw->window->active;
+	if (d == KEY_EVENT_NOT_OFFERED &&
+	    wp != NULL &&
+	    window_copy_jump_key(wp, c, s, event->key, m))
+		return (0);
+
 write:
 	/* A key already on the queue keeps its place. */
 	if (check)
