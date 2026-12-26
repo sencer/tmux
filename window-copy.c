@@ -53,6 +53,7 @@ static void	window_copy_redraw_lines(struct window_mode_entry *, u_int,
 static void	window_copy_redraw_screen(struct window_mode_entry *);
 static void	window_copy_do_refresh(struct window_mode_entry *, int);
 static void	window_copy_refresh_timer(int, short, void *);
+static void	window_copy_jump_flash_timer(int, short, void *);
 static void	window_copy_refresh_arm(struct window_mode_entry *);
 static int	window_copy_refresh_allowed(struct window_mode_entry *);
 static void	window_copy_refresh_start(struct window_mode_entry *);
@@ -270,11 +271,16 @@ enum window_copy_jump_state {
 struct window_copy_jump_match {
 	u_int	 fx;
 	u_int	 fy;
+	u_int	 width;
+	char	 next[2];
+	u_char	 natural_mask;
+	u_char	 boundary;
 	char	*hint;
 };
 
 struct window_copy_jump_order {
 	u_int		idx;
+	u_char		boundary;
 	uint64_t	dist;
 };
 
@@ -415,6 +421,9 @@ struct window_copy_mode_data {
 	char			 jump_typed[32];
 	size_t			 jump_typed_len;
 	u_int			 jump_row0_end;
+	struct event		 jump_flash_timer;
+	int			 jump_flash;
+	int			 jump_flash_exit;
 	int			 jump_nomatch;
 	int			 jump_can_undo;
 	int			 jump_range;
@@ -697,6 +706,7 @@ window_copy_common_init(struct window_mode_entry *wme)
 
 	evtimer_set(&data->dragtimer, window_copy_scroll_timer, wme);
 	evtimer_set(&data->refresh_timer, window_copy_refresh_timer, wme);
+	evtimer_set(&data->jump_flash_timer, window_copy_jump_flash_timer, wme);
 
 	return (data);
 }
@@ -787,6 +797,7 @@ window_copy_free(struct window_mode_entry *wme)
 
 	evtimer_del(&data->dragtimer);
 	evtimer_del(&data->refresh_timer);
+	evtimer_del(&data->jump_flash_timer);
 
 	window_copy_jump_clear(data);
 	free(data->searchmark);
@@ -5883,7 +5894,7 @@ window_copy_update_style(struct window_mode_entry *wme, u_int fx, u_int fy,
 static void
 window_copy_jump_draw_row(struct window_mode_entry *,
     struct screen_write_ctx *, u_int, u_int, u_int, const struct grid_cell *,
-    const struct grid_cell *);
+    const struct grid_cell *, const struct grid_cell *, struct format_tree *);
 
 static void
 window_copy_write_one(struct window_mode_entry *wme,
@@ -6319,7 +6330,8 @@ window_copy_write_line(struct window_mode_entry *wme,
 	ctx->flags |= SCREEN_WRITE_INPUT;
 #endif
 
-	window_copy_jump_draw_row(wme, ctx, py, width, content_sx, &mgc, &mkgc);
+	window_copy_jump_draw_row(wme, ctx, py, width, content_sx, &mgc, &cgc,
+	    &mkgc, ft);
 
 	if (py == 0 &&
 	    (expanded = window_copy_expand_position(wp, data, ft)) != NULL) {
@@ -6788,7 +6800,8 @@ window_copy_set_selection(struct window_mode_entry *wme, int may_redraw,
 
 	/* Set colours and selection. */
 	ft = format_create_defaults(NULL, NULL, NULL, NULL, wp);
-	style_apply(&gc, oo, "copy-mode-selection-style", ft);
+	style_apply(&gc, oo, data->jump_flash ?
+	    "copy-mode-jump-flash-style" : "copy-mode-selection-style", ft);
 	gc.flags |= GRID_FLAG_NOPALETTE;
 	format_free(ft);
 	screen_set_selection(s, sx, sy, endsx, endsy, data->rectflag,
@@ -8287,12 +8300,16 @@ window_copy_jump_free_matches(struct window_copy_mode_data *data)
 static void
 window_copy_jump_clear(struct window_copy_mode_data *data)
 {
+	evtimer_del(&data->jump_flash_timer);
+	data->jump_flash = 0;
+	data->jump_flash_exit = 0;
 	window_copy_jump_free_matches(data);
 	data->jump_state = WINDOW_COPY_JUMP_OFF;
 	data->jump_nomatch = 0;
 	data->jump_can_undo = 0;
 	data->jump_range = 0;
 	data->jump_step = 0;
+	data->screen.mode |= MODE_CURSOR;
 }
 
 static void
@@ -8356,18 +8373,63 @@ window_copy_jump_first_on_row(const struct window_copy_mode_data *data,
 static void
 window_copy_jump_draw_row(struct window_mode_entry *wme,
     struct screen_write_ctx *ctx, u_int py, u_int px, u_int content_sx,
-    const struct grid_cell *mgc, const struct grid_cell *mkgc)
+    const struct grid_cell *mgc, const struct grid_cell *cgc,
+    const struct grid_cell *mkgc, struct format_tree *ft)
 {
 	struct window_copy_mode_data		*data = wme->data;
-	struct grid_cell			 gc;
+	struct options				*oo = wme->wp->window->options;
+	struct grid_cell			 gc, jgc;
 	const struct window_copy_jump_match	*m;
-	const struct grid_cell			*style;
-	u_int					 fy, i, hx, last_end = 0;
+	const struct grid_cell			*style, *match_gc;
+	const struct grid_cell			*nat_gc, *ovr_gc;
+	u_int					 fy, i, mx, mw, hx, last_end = 0;
 	u_int					 avail_sx;
 	size_t					 len, k;
+	int					 range_override = 0;
+
+	if (data->jump_state != WINDOW_COPY_JUMP_OFF &&
+	    data->jump_range && data->jump_step == 1) {
+		u_int afy = screen_hsize(data->backing) - data->oy + py;
+		u_int asx = (py == 0 &&
+		    data->jump_state == WINDOW_COPY_JUMP_PICK) ?
+		    data->jump_row0_end : content_sx;
+		if (data->jump_start_y == afy &&
+		    data->jump_start_x >= data->ox &&
+		    data->jump_start_x - data->ox < asx) {
+			u_int ax = px + (data->jump_start_x - data->ox);
+
+			style_apply(&jgc, oo,
+			    "copy-mode-jump-start-selected-style", ft);
+			jgc.flags |= GRID_FLAG_NOPALETTE;
+			grid_get_cell(data->backing->grid, data->jump_start_x,
+			    data->jump_start_y, &gc);
+			gc.fg = jgc.fg;
+			gc.bg = jgc.bg;
+			gc.attr = jgc.attr | GRID_ATTR_BRIGHT;
+			gc.flags = GRID_FLAG_NOPALETTE;
+			screen_write_cursormove(ctx, ax, py, 0);
+			screen_write_cell(ctx, &gc);
+			grid_view_set_cell(ctx->s->grid, ax, py, &gc);
+		}
+	}
 
 	if (data->jump_state != WINDOW_COPY_JUMP_PICK)
 		return;
+
+	if (data->jump_range) {
+		style_apply(&jgc, oo, data->jump_step == 0 ?
+		    "copy-mode-jump-start-style" : "copy-mode-jump-end-style",
+		    ft);
+		jgc.flags |= GRID_FLAG_NOPALETTE;
+		match_gc = &jgc;
+		nat_gc = &jgc;
+		ovr_gc = &jgc;
+		range_override = 1;
+	} else {
+		match_gc = mgc;
+		nat_gc = cgc;
+		ovr_gc = mkgc;
+	}
 
 	avail_sx = (py == 0) ? data->jump_row0_end : content_sx;
 	fy = screen_hsize(data->backing) - data->oy + py;
@@ -8381,17 +8443,37 @@ window_copy_jump_draw_row(struct window_mode_entry *wme,
 		if (len > avail_sx)
 			continue;
 
-		hx = m->fx - data->ox;
+		mx = m->fx - data->ox;
+		mw = m->width > 0 ? m->width : 1;
+		hx = mx + mw;
 		if (hx < last_end)
 			hx = last_end;
 		if (hx > avail_sx - (u_int)len)
 			hx = avail_sx - (u_int)len;
+
+		if (mx >= last_end && mx + mw <= hx && mx + mw <= avail_sx) {
+			grid_get_cell(data->backing->grid, m->fx, m->fy, &gc);
+			gc.fg = match_gc->fg;
+			gc.bg = match_gc->bg;
+			gc.attr = match_gc->attr;
+			gc.flags |= GRID_FLAG_NOPALETTE;
+			screen_write_cursormove(ctx, px + mx, py, 0);
+			screen_write_cell(ctx, &gc);
+		}
 		last_end = hx + (u_int)len;
 
 		screen_write_cursormove(ctx, px + hx, py, 0);
 		for (k = 0; k < len; k++) {
-			style = (k < data->jump_typed_len) ? mgc : mkgc;
+			if (k < data->jump_typed_len)
+				style = match_gc;
+			else if (k < 8 && (m->natural_mask & (1U << k)))
+				style = nat_gc;
+			else
+				style = ovr_gc;
 			memcpy(&gc, style, sizeof gc);
+			if (range_override && k >= data->jump_typed_len &&
+			    !(k < 8 && (m->natural_mask & (1U << k))))
+				gc.attr |= GRID_ATTR_BRIGHT | GRID_ATTR_UNDERSCORE;
 			gc.flags = GRID_FLAG_NOPALETTE;
 			utf8_set(&gc.data, m->hint[k]);
 			screen_write_cell(ctx, &gc);
@@ -8404,11 +8486,42 @@ window_copy_jump_cmp_dist(const void *ap, const void *bp)
 {
 	const struct window_copy_jump_order	*a = ap, *b = bp;
 
+	if (a->boundary != b->boundary)
+		return (a->boundary > b->boundary ? -1 : 1);
 	if (a->dist != b->dist)
 		return (a->dist < b->dist ? -1 : 1);
 	if (a->idx != b->idx)
 		return (a->idx < b->idx ? -1 : 1);
 	return (0);
+}
+
+static int
+window_copy_jump_letter_idx(const char *letters, u_int n, char c)
+{
+	u_int	i;
+
+	if (c == '\0')
+		return (-1);
+	for (i = 0; i < n; i++) {
+		if (letters[i] == c)
+			return ((int)i);
+	}
+	return (-1);
+}
+
+static char
+window_copy_jump_cell_char(const struct grid_cell *gc)
+{
+	u_char	c;
+
+	if (gc->flags & (GRID_FLAG_TAB|GRID_FLAG_CLEARED|GRID_FLAG_PADDING))
+		return ('\0');
+	if (gc->data.size != 1)
+		return ('\0');
+	c = gc->data.data[0];
+	if (c < 0x21 || c > 0x7e)
+		return ('\0');
+	return ((char)tolower(c));
 }
 
 static u_int
@@ -8472,6 +8585,157 @@ window_copy_jump_generate_hints(const char *letters, u_int n, u_int count)
 }
 
 static void
+window_copy_jump_set_hint(struct window_copy_jump_match *m, char c0, char c1,
+    u_char natural_mask)
+{
+	if (c1 == '\0') {
+		m->hint = xmalloc(2);
+		m->hint[0] = c0;
+		m->hint[1] = '\0';
+	} else {
+		m->hint = xmalloc(3);
+		m->hint[0] = c0;
+		m->hint[1] = c1;
+		m->hint[2] = '\0';
+	}
+	m->natural_mask = natural_mask;
+}
+
+static void
+window_copy_jump_assign_natural(struct window_copy_mode_data *data,
+    const struct window_copy_jump_order *order, const char *letters, u_int n)
+{
+	struct window_copy_jump_match	*m;
+	u_char				 used[128], mode[128], *bused;
+	u_int				 bcount[128], bsize[128];
+	u_int				 count = data->jump_nmatches;
+	u_int				 i, li, lj, keep_max, num_leaves = 0;
+	u_char				 mask;
+	int				 idx0, idx1;
+
+	memset(used, 0, sizeof used);
+	memset(mode, 0, sizeof mode);
+	memset(bcount, 0, sizeof bcount);
+	memset(bsize, 0, sizeof bsize);
+
+	if (count <= n) {
+		for (i = 0; i < count; i++) {
+			m = &data->jump_matches[order[i].idx];
+			idx0 = window_copy_jump_letter_idx(letters, n,
+			    m->next[0]);
+			if (idx0 >= 0 && !used[idx0]) {
+				window_copy_jump_set_hint(m, letters[idx0],
+				    '\0', 1);
+				used[idx0] = 1;
+			}
+		}
+		for (i = 0; i < count; i++) {
+			m = &data->jump_matches[order[i].idx];
+			if (m->hint != NULL)
+				continue;
+			for (li = 0; li < n && used[li]; li++)
+				;
+			window_copy_jump_set_hint(m, letters[li], '\0',
+			    (m->next[0] == letters[li]) ? 1 : 0);
+			used[li] = 1;
+		}
+		return;
+	}
+
+	bused = xcalloc((size_t)n * n, 1);
+	keep_max = (n * n - count) / (n - 1);
+
+	for (i = 0; i < count; i++) {
+		m = &data->jump_matches[order[i].idx];
+		idx0 = window_copy_jump_letter_idx(letters, n, m->next[0]);
+		if (idx0 >= 0)
+			bcount[idx0]++;
+	}
+
+	/* Pass A: unique natural next[0] gets a 1-char shortcut. */
+	for (i = 0; i < count && num_leaves < keep_max; i++) {
+		m = &data->jump_matches[order[i].idx];
+		idx0 = window_copy_jump_letter_idx(letters, n, m->next[0]);
+		if (idx0 >= 0 && bcount[idx0] == 1 && mode[idx0] == 0) {
+			window_copy_jump_set_hint(m, letters[idx0], '\0', 1);
+			mode[idx0] = 1;
+			num_leaves++;
+		}
+	}
+
+	/* Pass B: both next[0] and next[1] natural. */
+	for (i = 0; i < count; i++) {
+		m = &data->jump_matches[order[i].idx];
+		if (m->hint != NULL)
+			continue;
+		idx0 = window_copy_jump_letter_idx(letters, n, m->next[0]);
+		idx1 = window_copy_jump_letter_idx(letters, n, m->next[1]);
+		if (idx0 < 0 || idx1 < 0)
+			continue;
+		li = (u_int)idx0;
+		lj = (u_int)idx1;
+		if (mode[li] == 1 || bsize[li] >= n || bused[li * n + lj])
+			continue;
+		window_copy_jump_set_hint(m, letters[li], letters[lj], 3);
+		mode[li] = 2;
+		bused[li * n + lj] = 1;
+		bsize[li]++;
+	}
+
+	/* Pass C: next[0] natural, fallback next[1]. */
+	for (i = 0; i < count; i++) {
+		m = &data->jump_matches[order[i].idx];
+		if (m->hint != NULL)
+			continue;
+		idx0 = window_copy_jump_letter_idx(letters, n, m->next[0]);
+		if (idx0 < 0)
+			continue;
+		li = (u_int)idx0;
+		if (mode[li] == 1 || bsize[li] >= n)
+			continue;
+		for (lj = 0; lj < n && bused[li * n + lj]; lj++)
+			;
+		window_copy_jump_set_hint(m, letters[li], letters[lj], 1);
+		mode[li] = 2;
+		bused[li * n + lj] = 1;
+		bsize[li]++;
+	}
+
+	/* Pass D: spillover (1-char from unused slot if budget remains). */
+	for (i = 0; i < count; i++) {
+		m = &data->jump_matches[order[i].idx];
+		if (m->hint != NULL)
+			continue;
+		if (num_leaves < keep_max) {
+			for (li = 0; li < n && mode[li] != 0; li++)
+				;
+			if (li < n) {
+				window_copy_jump_set_hint(m, letters[li], '\0',
+				    (m->next[0] == letters[li]) ? 1 : 0);
+				mode[li] = 1;
+				num_leaves++;
+				continue;
+			}
+		}
+		for (li = 0; li < n && (mode[li] == 1 || bsize[li] >= n); li++)
+			;
+		for (lj = 0; lj < n && bused[li * n + lj]; lj++)
+			;
+		mask = 0;
+		if (m->next[0] == letters[li])
+			mask |= 1;
+		if (m->next[1] == letters[lj])
+			mask |= 2;
+		window_copy_jump_set_hint(m, letters[li], letters[lj], mask);
+		mode[li] = 2;
+		bused[li * n + lj] = 1;
+		bsize[li]++;
+	}
+
+	free(bused);
+}
+
+static void
 window_copy_jump_assign_hints(struct window_mode_entry *wme)
 {
 	struct window_copy_mode_data	*data = wme->data;
@@ -8487,11 +8751,15 @@ window_copy_jump_assign_hints(struct window_mode_entry *wme)
 	cx = data->cx;
 	order = xcalloc(count, sizeof *order);
 	if (data->jump_range && data->jump_step == 1) {
-		for (i = 0; i < count; i++)
+		for (i = 0; i < count; i++) {
 			order[i].idx = i;
+			order[i].boundary = data->jump_matches[i].boundary;
+			order[i].dist = i;
+		}
 	} else {
 		for (i = 0; i < count; i++) {
 			order[i].idx = i;
+			order[i].boundary = data->jump_matches[i].boundary;
 			dx = data->jump_matches[i].fx > cx ?
 			    data->jump_matches[i].fx - cx :
 			    cx - data->jump_matches[i].fx;
@@ -8501,13 +8769,19 @@ window_copy_jump_assign_hints(struct window_mode_entry *wme)
 			order[i].dist = (uint64_t)dy * dy * 4 +
 			    (uint64_t)dx * dx;
 		}
-		qsort(order, count, sizeof *order, window_copy_jump_cmp_dist);
 	}
+	qsort(order, count, sizeof *order, window_copy_jump_cmp_dist);
 
-	hints = window_copy_jump_generate_hints(letters, nletters, count);
-	for (i = 0; i < count; i++)
-		data->jump_matches[order[i].idx].hint = hints[i];
-	free(hints);
+	if (nletters >= 2 && count <= UINT_MAX / nletters &&
+	    count <= nletters * nletters) {
+		window_copy_jump_assign_natural(data, order, letters, nletters);
+	} else {
+		hints = window_copy_jump_generate_hints(letters, nletters,
+		    count);
+		for (i = 0; i < count; i++)
+			data->jump_matches[order[i].idx].hint = hints[i];
+		free(hints);
+	}
 	free(order);
 }
 
@@ -8533,25 +8807,49 @@ window_copy_jump_match_cell(const struct grid_cell *gc,
 	    memcmp(gc->data.data, target->data, target->size) == 0);
 }
 
+static int
+window_copy_jump_is_ws(const struct grid_cell *gc)
+{
+	return ((gc->flags & (GRID_FLAG_TAB|GRID_FLAG_CLEARED)) ||
+	    utf8_has_whitespace(&gc->data));
+}
+
+static int
+window_copy_jump_is_sep(const struct grid_cell *gc, const char *separators)
+{
+	if (separators == NULL || window_copy_jump_is_ws(gc))
+		return (0);
+	return (gc->data.size == 1 &&
+	    strchr(separators, gc->data.data[0]) != NULL);
+}
+
 static void
-window_copy_jump_collect(struct window_mode_entry *wme,
+window_copy_jump_collect(struct window_mode_entry *wme, struct session *s,
     const struct utf8_data *target)
 {
 	struct window_pane		*wp = wme->wp;
 	struct window_copy_mode_data	*data = wme->data;
+	struct window_copy_jump_match	*m;
 	struct grid			*gd = data->backing->grid;
-	struct grid_cell		 gc;
+	struct grid_cell		 gc, ngc;
+	const char			*separators;
 	u_char				*pos_mask;
 	u_int				 sx = screen_size_x(&data->screen);
 	u_int				 sy = screen_size_y(&data->screen);
 	u_int				 hsize = screen_hsize(data->backing);
 	u_int				 width = data->line_width;
 	u_int				 end = data->ox + sx - width;
-	u_int				 py, fy, fx, len, cap = 0, x;
-	int				 after = 0;
+	u_int				 py, fy, fx, len, cap = 0, x, cw, nx;
+	u_int				 k, px;
+	int				 after = 0, curr_ws, curr_sep;
+	int				 nb_ws, nb_sep;
+	char				 c;
 
 	if (data->jump_range && data->jump_step == 1)
 		after = 1;
+	separators = (s != NULL) ?
+	    options_get_string(s->options, "word-separators") :
+	    options_get_string(global_s_options, "word-separators");
 
 	window_copy_jump_free_matches(data);
 	pos_mask = window_copy_get_position_mask(wp);
@@ -8578,11 +8876,11 @@ window_copy_jump_collect(struct window_mode_entry *wme,
 			    pos_mask[width + (fx - data->ox)])
 				continue;
 			grid_get_cell(gd, fx, fy, &gc);
-			if (fx + gc.data.width > end)
+			cw = gc.data.width > 0 ? gc.data.width : 1;
+			if (fx + cw > end)
 				continue;
 #ifdef ENABLE_IMAGES
-			if (image_grid_area_has_images(gd, fx, fy,
-			    gc.data.width, 1))
+			if (image_grid_area_has_images(gd, fx, fy, cw, 1))
 				continue;
 #endif
 			if (!window_copy_jump_match_cell(&gc, target))
@@ -8593,13 +8891,104 @@ window_copy_jump_collect(struct window_mode_entry *wme,
 				    data->jump_matches, cap,
 				    sizeof *data->jump_matches);
 			}
-			data->jump_matches[data->jump_nmatches].fx = fx;
-			data->jump_matches[data->jump_nmatches].fy = fy;
-			data->jump_matches[data->jump_nmatches].hint = NULL;
-			data->jump_nmatches++;
+			m = &data->jump_matches[data->jump_nmatches++];
+			m->fx = fx;
+			m->fy = fy;
+			m->width = cw;
+			m->next[0] = '\0';
+			m->next[1] = '\0';
+			m->natural_mask = 0;
+			m->boundary = 0;
+			m->hint = NULL;
+
+			nx = fx + cw;
+			for (k = 0; k < 2; k++) {
+				if (nx >= len)
+					break;
+				if (py == 0 && pos_mask != NULL &&
+				    pos_mask[width + (nx - data->ox)])
+					break;
+				grid_get_cell(gd, nx, fy, &ngc);
+				if (ngc.data.width == 0 ||
+				    nx + ngc.data.width > len)
+					break;
+				c = window_copy_jump_cell_char(&ngc);
+				if (c == '\0')
+					break;
+				m->next[k] = c;
+				nx += ngc.data.width;
+			}
+
+			curr_ws = window_copy_jump_is_ws(&gc);
+			curr_sep = window_copy_jump_is_sep(&gc, separators);
+			if (!after) {
+				if (fx == 0)
+					m->boundary = 1;
+				else {
+					px = fx - 1;
+					grid_get_cell(gd, px, fy, &ngc);
+					while (px > 0 &&
+					    (ngc.flags & GRID_FLAG_PADDING)) {
+						px--;
+						grid_get_cell(gd, px, fy, &ngc);
+					}
+					nb_ws = window_copy_jump_is_ws(&ngc);
+					nb_sep = window_copy_jump_is_sep(&ngc,
+					    separators);
+					if (nb_ws ||
+					    (!curr_ws && !curr_sep && nb_sep))
+						m->boundary = 1;
+				}
+			} else {
+				if (fx + cw >= len)
+					m->boundary = 1;
+				else {
+					grid_get_cell(gd, fx + cw, fy, &ngc);
+					nb_ws = window_copy_jump_is_ws(&ngc);
+					nb_sep = window_copy_jump_is_sep(&ngc,
+					    separators);
+					if (nb_ws ||
+					    (!curr_ws && !curr_sep && nb_sep))
+						m->boundary = 1;
+				}
+			}
 		}
 	}
 	free(pos_mask);
+}
+
+static void
+window_copy_jump_flash_timer(int fd, short events, void *arg)
+{
+	struct window_mode_entry	*wme = arg;
+	struct window_copy_mode_data	*data = wme->data;
+
+	data->jump_flash = 0;
+	if (data->jump_flash_exit) {
+		data->jump_flash_exit = 0;
+		window_copy_jump_clear(data);
+		window_copy_clear_selection(wme);
+		window_pane_reset_mode(wme->wp);
+		return;
+	}
+	if (data->screen.sel != NULL)
+		window_copy_set_selection(wme, 0, 1);
+	wme->wp->flags |= PANE_REDRAW;
+	window_copy_redraw_screen(wme);
+}
+
+static void
+window_copy_jump_start_flash(struct window_mode_entry *wme, int exit_after)
+{
+	struct window_copy_mode_data	*data = wme->data;
+	struct timeval			 tv = { .tv_sec = 0, .tv_usec = 180000 };
+
+	data->jump_flash = 1;
+	data->jump_flash_exit = exit_after;
+	window_copy_set_selection(wme, 0, 1);
+	wme->wp->flags |= PANE_REDRAW;
+	evtimer_del(&data->jump_flash_timer);
+	evtimer_add(&data->jump_flash_timer, &tv);
 }
 
 static void
@@ -8633,6 +9022,7 @@ window_copy_jump_apply(struct window_mode_entry *wme, struct session *s,
 		data->jump_step = 1;
 		data->jump_state = WINDOW_COPY_JUMP_CHAR;
 		data->jump_nomatch = 0;
+		data->screen.mode &= ~MODE_CURSOR;
 		window_copy_redraw_screen(wme);
 		return;
 	}
@@ -8653,16 +9043,24 @@ window_copy_jump_apply(struct window_mode_entry *wme, struct session *s,
 	window_copy_jump_free_matches(data);
 	data->jump_state = WINDOW_COPY_JUMP_OFF;
 	data->jump_nomatch = 0;
+	data->screen.mode |= MODE_CURSOR;
 	window_copy_scroll_to(wme, fx, fy, 1);
 	if (s != NULL)
 		window_copy_copy_selection(wme, NULL, set_paste, set_clip);
 	if (cancel) {
+		if (s != NULL && data->screen.sel != NULL) {
+			window_copy_jump_start_flash(wme, 1);
+			window_copy_redraw_screen(wme);
+			return;
+		}
 		window_copy_jump_clear(data);
 		window_copy_clear_selection(wme);
 		window_pane_reset_mode(wme->wp);
 		return;
 	}
 	data->jump_can_undo = 1;
+	if (s != NULL && data->screen.sel != NULL)
+		window_copy_jump_start_flash(wme, 0);
 	window_copy_redraw_screen(wme);
 }
 
@@ -8684,7 +9082,7 @@ window_copy_jump_target(struct window_mode_entry *wme, struct session *s,
 	 */
 	data->jump_state = WINDOW_COPY_JUMP_PICK;
 	data->jump_nomatch = 0;
-	window_copy_jump_collect(wme, target);
+	window_copy_jump_collect(wme, s, target);
 
 	if (data->jump_nmatches == 0) {
 		window_copy_jump_free_matches(data);
@@ -8716,6 +9114,9 @@ window_copy_jump_undo(struct window_mode_entry *wme, struct session *s)
 	int				 single;
 
 	if (data->jump_state == WINDOW_COPY_JUMP_OFF) {
+		evtimer_del(&data->jump_flash_timer);
+		data->jump_flash = 0;
+		data->jump_flash_exit = 0;
 		data->jump_can_undo = 0;
 		if (!data->jump_range) {
 			window_copy_jump_restore(wme);
@@ -8789,6 +9190,15 @@ window_copy_jump_key(struct window_pane *wp, __unused struct client *c,
 	    wme->mode != &window_view_mode))
 		return (0);
 	data = wme->data;
+	if (data->jump_flash_exit) {
+		evtimer_del(&data->jump_flash_timer);
+		data->jump_flash = 0;
+		data->jump_flash_exit = 0;
+		window_copy_jump_clear(data);
+		window_copy_clear_selection(wme);
+		window_pane_reset_mode(wp);
+		return (0);
+	}
 	if (data->jump_state == WINDOW_COPY_JUMP_OFF) {
 		if (!data->jump_can_undo)
 			return (0);

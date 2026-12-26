@@ -1686,6 +1686,42 @@ const struct options_table_entry options_table[] = {
 	  .text = "Letters used for jump hints in copy mode."
 	},
 
+	{ .name = "copy-mode-jump-start-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "bg=themegreen,fg=themeblack",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style of start-selection hints for jump-select."
+	},
+
+	{ .name = "copy-mode-jump-start-selected-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "bg=themecyan,fg=themeblack",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style of the selected start character for jump-select."
+	},
+
+	{ .name = "copy-mode-jump-end-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "bg=themered,fg=themeblack",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Style of end-selection hints for jump-select."
+	},
+
+	{ .name = "copy-mode-jump-flash-style",
+	  .type = OPTIONS_TABLE_STRING,
+	  .scope = OPTIONS_TABLE_WINDOW,
+	  .default_str = "bg=themegreen,fg=themeblack,bold",
+	  .flags = OPTIONS_TABLE_IS_STYLE,
+	  .separator = ",",
+	  .text = "Brief flash style for the region copied by jump-select."
+	},
+
 	{ .name = "copy-mode-keep-column",
 	  .type = OPTIONS_TABLE_FLAG,
 	  .scope = OPTIONS_TABLE_WINDOW,
